@@ -5,16 +5,14 @@ import { z } from 'zod';
 import {
   ENTITY_NAMES,
   MONEY_FIELDS,
+  currentRev,
   getStoredUpdatedAt,
   pullRows,
   upsertRow,
   type EntityName,
-  type PullCursor,
-  type PullRow,
 } from '../db/entities.ts';
 import { decideMerge } from './lww.ts';
 
-const EPOCH = '1970-01-01T00:00:00.000Z';
 const MAX_PUSH_CHANGES = 500;
 const MAX_PULL_LIMIT = 1000;
 const DEFAULT_PULL_LIMIT = 500;
@@ -108,23 +106,16 @@ function applyOne(db: DatabaseSync, raw: unknown): PushResult {
   return { entity: change.entity, id: change.id, status: written ? 'applied' : 'skipped' };
 }
 
-function encodeCursor(row: PullRow): string {
-  return Buffer.from(JSON.stringify([row.updated_at, row.entity, row.id]), 'utf8').toString('base64url');
+/** Opaque cursor: the rev of the last row on the page. */
+function encodeCursor(rev: number): string {
+  return Buffer.from(JSON.stringify({ rev }), 'utf8').toString('base64url');
 }
 
-function decodeCursor(text: string): PullCursor | null {
+function decodeCursor(text: string): number | null {
   try {
     const parsed: unknown = JSON.parse(Buffer.from(text, 'base64url').toString('utf8'));
-    if (
-      Array.isArray(parsed) &&
-      parsed.length === 3 &&
-      parsed.every((part) => typeof part === 'string') &&
-      isoTime.safeParse(parsed[0]).success &&
-      (ENTITY_NAMES as readonly string[]).includes(parsed[1] as string)
-    ) {
-      return { updated_at: parsed[0] as string, entity: parsed[1] as string, id: parsed[2] as string };
-    }
-    return null;
+    const rev = typeof parsed === 'object' && parsed !== null ? (parsed as { rev?: unknown }).rev : undefined;
+    return Number.isSafeInteger(rev) && (rev as number) >= 0 ? (rev as number) : null;
   } catch {
     return null;
   }
@@ -134,9 +125,10 @@ export function syncRoutes(db: DatabaseSync): Hono {
   const routes = new Hono();
 
   routes.get('/pull', (c) => {
-    const sinceText = c.req.query('since') ?? EPOCH;
-    if (!isoTime.safeParse(sinceText).success) {
-      return c.json({ error: { code: 'invalid_input', message: 'since must be an ISO-8601 UTC time.' } }, 400);
+    const sinceText = c.req.query('since_rev') ?? '0';
+    const sinceRev = Number(sinceText);
+    if (!/^\d+$/.test(sinceText) || !Number.isSafeInteger(sinceRev)) {
+      return c.json({ error: { code: 'invalid_input', message: 'since_rev must be a whole number, 0 or more.' } }, 400);
     }
 
     const limitText = c.req.query('limit') ?? String(DEFAULT_PULL_LIMIT);
@@ -145,28 +137,32 @@ export function syncRoutes(db: DatabaseSync): Hono {
       return c.json({ error: { code: 'invalid_input', message: `limit must be from 1 to ${MAX_PULL_LIMIT}.` } }, 400);
     }
 
+    // A cursor, when present, replaces since_rev for the rest of the pages.
     const cursorText = c.req.query('cursor');
-    let after: PullCursor | null = null;
+    let afterRev = sinceRev;
     if (cursorText) {
-      after = decodeCursor(cursorText);
-      if (!after) {
+      const cursorRev = decodeCursor(cursorText);
+      if (cursorRev === null) {
         return c.json({ error: { code: 'invalid_input', message: 'cursor is not valid.' } }, 400);
       }
+      afterRev = cursorRev;
     }
 
-    const since = new Date(sinceText).toISOString();
-    const { rows, hasMore } = pullRows(db, { since, after, limit });
+    // Read the counter first. Every row with rev <= server_rev is already committed.
+    const serverRev = currentRev(db);
+    const { rows, hasMore } = pullRows(db, { afterRev, limit });
     const changes = rows.map((row) => ({
       entity: row.entity,
       id: row.id,
       operation: row.deleted_at ? 'delete' : 'upsert',
       data: JSON.parse(row.data) as Record<string, unknown>,
       updated_at: row.updated_at,
+      rev: row.rev,
     }));
     const last = rows[rows.length - 1];
-    const nextCursor = hasMore && last ? encodeCursor(last) : null;
+    const nextCursor = hasMore && last ? encodeCursor(last.rev) : null;
 
-    return c.json({ changes, next_cursor: nextCursor, server_time: new Date().toISOString() });
+    return c.json({ changes, next_cursor: nextCursor, server_rev: serverRev });
   });
 
   routes.post('/push', bodyLimit({ maxSize: 5 * 1024 * 1024 }), async (c) => {

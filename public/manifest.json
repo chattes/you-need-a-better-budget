@@ -1,7 +1,7 @@
 {
   "name": "You Need a Better Budget",
   "short_name": "YNBB",
-  "description": "Free, open-source budgeting. Your data lives in your Google Sheet.",
+  "description": "Free, open-source budgeting. Your data stays on your computer.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#f9fafb",

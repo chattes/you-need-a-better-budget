@@ -17,7 +17,7 @@ describe('test mode sample data', () => {
     const categories = (await db.getAll('categories')) as Category[];
     const plans = (await db.getAll('income_plan')) as IncomePlan[];
 
-    // Every sample row is marked demo-, and nothing was queued for Google Sheets.
+    // Every sample row is marked demo-, and nothing was queued for sync.
     expect(txns.length).toBeGreaterThan(30);
     expect(txns.every((t) => t.id.startsWith('demo-'))).toBe(true);
     expect(categories).toHaveLength(10);

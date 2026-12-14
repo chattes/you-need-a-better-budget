@@ -47,6 +47,69 @@ CREATE TABLE settings (
 );
 `,
   },
+  {
+    version: 2,
+    name: 'sync revision counter: rev column, sync_meta, backfill',
+    sql: `
+CREATE TABLE sync_meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+INSERT INTO sync_meta (key, value) VALUES ('rev', 0);
+ALTER TABLE accounts ADD COLUMN rev INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX accounts_rev ON accounts(rev);
+ALTER TABLE categories ADD COLUMN rev INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX categories_rev ON categories(rev);
+ALTER TABLE groups ADD COLUMN rev INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX groups_rev ON groups(rev);
+ALTER TABLE transactions ADD COLUMN rev INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX transactions_rev ON transactions(rev);
+ALTER TABLE month_budgets ADD COLUMN rev INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX month_budgets_rev ON month_budgets(rev);
+ALTER TABLE income_plan ADD COLUMN rev INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX income_plan_rev ON income_plan(rev);
+ALTER TABLE goals ADD COLUMN rev INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX goals_rev ON goals(rev);
+ALTER TABLE subscriptions ADD COLUMN rev INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX subscriptions_rev ON subscriptions(rev);
+ALTER TABLE scheduled ADD COLUMN rev INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX scheduled_rev ON scheduled(rev);
+ALTER TABLE rules ADD COLUMN rev INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX rules_rev ON rules(rev);
+ALTER TABLE tags ADD COLUMN rev INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX tags_rev ON tags(rev);
+ALTER TABLE payees ADD COLUMN rev INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX payees_rev ON payees(rev);
+
+-- Backfill: give every existing row a unique rev, in updated_at, entity, id order (1..N).
+CREATE TEMP TABLE rev_backfill AS
+SELECT entity, id, ROW_NUMBER() OVER (ORDER BY updated_at, entity, id) AS rev FROM (
+  SELECT 'accounts' AS entity, id, updated_at FROM accounts UNION ALL
+  SELECT 'categories', id, updated_at FROM categories UNION ALL
+  SELECT 'groups', id, updated_at FROM groups UNION ALL
+  SELECT 'transactions', id, updated_at FROM transactions UNION ALL
+  SELECT 'month_budgets', id, updated_at FROM month_budgets UNION ALL
+  SELECT 'income_plan', id, updated_at FROM income_plan UNION ALL
+  SELECT 'goals', id, updated_at FROM goals UNION ALL
+  SELECT 'subscriptions', id, updated_at FROM subscriptions UNION ALL
+  SELECT 'scheduled', id, updated_at FROM scheduled UNION ALL
+  SELECT 'rules', id, updated_at FROM rules UNION ALL
+  SELECT 'tags', id, updated_at FROM tags UNION ALL
+  SELECT 'payees', id, updated_at FROM payees
+);
+UPDATE accounts SET rev = (SELECT b.rev FROM rev_backfill b WHERE b.entity = 'accounts' AND b.id = accounts.id);
+UPDATE categories SET rev = (SELECT b.rev FROM rev_backfill b WHERE b.entity = 'categories' AND b.id = categories.id);
+UPDATE groups SET rev = (SELECT b.rev FROM rev_backfill b WHERE b.entity = 'groups' AND b.id = groups.id);
+UPDATE transactions SET rev = (SELECT b.rev FROM rev_backfill b WHERE b.entity = 'transactions' AND b.id = transactions.id);
+UPDATE month_budgets SET rev = (SELECT b.rev FROM rev_backfill b WHERE b.entity = 'month_budgets' AND b.id = month_budgets.id);
+UPDATE income_plan SET rev = (SELECT b.rev FROM rev_backfill b WHERE b.entity = 'income_plan' AND b.id = income_plan.id);
+UPDATE goals SET rev = (SELECT b.rev FROM rev_backfill b WHERE b.entity = 'goals' AND b.id = goals.id);
+UPDATE subscriptions SET rev = (SELECT b.rev FROM rev_backfill b WHERE b.entity = 'subscriptions' AND b.id = subscriptions.id);
+UPDATE scheduled SET rev = (SELECT b.rev FROM rev_backfill b WHERE b.entity = 'scheduled' AND b.id = scheduled.id);
+UPDATE rules SET rev = (SELECT b.rev FROM rev_backfill b WHERE b.entity = 'rules' AND b.id = rules.id);
+UPDATE tags SET rev = (SELECT b.rev FROM rev_backfill b WHERE b.entity = 'tags' AND b.id = tags.id);
+UPDATE payees SET rev = (SELECT b.rev FROM rev_backfill b WHERE b.entity = 'payees' AND b.id = payees.id);
+UPDATE sync_meta SET value = (SELECT COALESCE(MAX(rev), 0) FROM rev_backfill) WHERE key = 'rev';
+DROP TABLE rev_backfill;
+`,
+  },
 ];
 
 export function currentVersion(db: DatabaseSync): number {

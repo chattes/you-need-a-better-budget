@@ -3,8 +3,7 @@
  *
  * - Every sample row id starts with `demo-`, so Clear removes only sample rows.
  * - Rows are written with db.put, NOT the repository, so no outbox entries are
- *   created. Sample data never reaches a Google Sheet (sync and connect are blocked
- *   while the flag is on).
+ *   created. Sample data never reaches the server (sync is blocked while the flag is on).
  * - No secrets, no passwords: this is local demo data only.
  */
 import { getDb, getSetting } from '$lib/storage/indexeddb';
@@ -227,7 +226,7 @@ export function buildSampleData(today: string): SampleData {
   return { accounts, groups, categories, transactions, goals, scheduled, subscriptions, rules, tags, income_plan };
 }
 
-/** True while sample data is loaded. Sync and Google connect check this. */
+/** True while sample data is loaded. Sync checks this. */
 export async function isSampleActive(): Promise<boolean> {
   return (await getSetting(SAMPLE_FLAG)) === 'true';
 }

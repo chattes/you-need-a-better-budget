@@ -22,7 +22,7 @@ function mockClient(remote: Change[] = [], status: 'applied' | 'skipped' | 'inva
   const pushed: Change[] = [];
   const client: SyncClient & { pushed: Change[] } = {
     pushed,
-    pull: vi.fn(async (): Promise<PullPage> => ({ changes: remote, next_cursor: null, server_time: SERVER_TIME })),
+    pull: vi.fn(async (): Promise<PullPage> => ({ changes: remote, next_cursor: null, server_rev: 1 })),
     push: vi.fn(async (_deviceId: string, changes: Change[]): Promise<PushPage> => {
       pushed.push(...changes);
       return {

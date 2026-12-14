@@ -127,6 +127,8 @@ CREATE TABLE schema_migrations (
 
 Names match `EntityName` in `indexeddb.ts`: accounts, categories, groups, transactions, month_budgets, income_plan, goals, subscriptions, scheduled, rules, tags, payees. Layout follows the brief: `id`, `data` (full domain JSON), `updated_at` and `deleted_at` copied out for sync.
 
+Migration 2 adds `rev INTEGER NOT NULL DEFAULT 0` to each table, with index `<table>_rev ON <table>(rev)`. `rev` is the server revision of the row's last applied write. Revs come from one counter, `sync_meta` (`key` `'rev'`), which moves only on applied writes. Pull uses `rev`, not `updated_at`.
+
 ```sql
 CREATE TABLE accounts (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT NULL);
 CREATE INDEX accounts_updated ON accounts(updated_at);
@@ -262,7 +264,7 @@ Auth: none in v1. With `AUTH_REQUIRED=true` the server refuses to start (section
 
 | Method | Path | Body | Response 200 | Notes |
 |---|---|---|---|---|
-| GET | `/api/sync/pull?since=ISO&limit=500&cursor=` | none | `{ "changes": [Change], "next_cursor": "string\|null", "server_time": "ISO" }` | Rows from all 12 tables with `updated_at > since`, ordered `updated_at, entity, id`. `limit` max 1000. |
+| GET | `/api/sync/pull?since_rev=0&limit=500&cursor=` | none | `{ "changes": [Change + "rev"], "next_cursor": "string\|null", "server_rev": int }` | Rows from all 12 tables with `rev > since_rev`, ordered by `rev` (unique across tables). `server_rev` is the counter read at the start of the request; it is the same on every page of one pull. `cursor` (from `next_cursor`) replaces `since_rev` for later pages. `limit` max 1000. |
 | POST | `/api/sync/push` | `{ "device_id", "changes": [Change] }` (max 500) | `{ "results": [{ "entity", "id", "status": "applied\|skipped\|invalid", "reason?" }], "server_time" }` | Applies LWW (section 6). Idempotent. |
 
 `Change` = `{ "entity": one of the 12 names, "id": uuid, "operation": "upsert"\|"delete", "data": {domain object}, "updated_at": ISO }`. Delete: `data.deleted_at` non-null.
@@ -328,10 +330,11 @@ Error codes: `ai_not_configured`, `provider_error` (no key, no body text), `prov
 ## 6. Sync protocol
 
 Pull
-1. Read `last_synced_at` (`LAST_SYNC_KEY`, `settings` store). First run: `1970-01-01T00:00:00.000Z`.
-2. `GET /api/sync/pull?since=<last>&limit=500`. Repeat with `next_cursor` until null.
+1. Read `last_server_rev` (`LAST_REV_KEY`, `settings` store, integer as text). First run: `0`.
+2. `GET /api/sync/pull?since_rev=<last>&limit=500`. Repeat with `next_cursor` until null.
 3. Merge each change with the current `syncNow` logic (`isNewer`; tie → local wins; a newer local soft delete keeps the delete). Record conflicts as today.
-4. Save the response's `server_time` as the new `last_synced_at`.
+4. After the last page succeeds, save the FIRST page's `server_rev` as the new `last_server_rev`. If any page fails, keep the old value; the next pull repeats the same rows (merge is idempotent).
+5. Save the time of the sync (client clock) as `last_synced_at`. It is for display only and is not a cursor.
 
 Push
 1. Read the outbox in order (`getOutbox()`).
@@ -347,7 +350,9 @@ Server merge (`server/sync/lww.ts`, pure)
 
 Deletes: soft delete only. The browser removes a row from IndexedDB only after the server confirms the delete (same as today).
 
-Clock caveat: `updated_at` comes from the client (`nowIso()`, `src/lib/utils/date.ts`). A slow device clock loses writes. Same as today's Sheets sync. Risk R3.
+Delivery: the pull follows `rev`, so a write reaches every device even when its `updated_at` is old (an offline device pushing an old edit). Own pushes echo back on the next pull; the tie rule makes that a no-op.
+
+Clock caveat: the LWW winner is still decided by `updated_at` from the client (`nowIso()`, `src/lib/utils/date.ts`). A slow device clock still loses a conflict, but the losing-side devices now receive the winner. Risk R3.
 
 ## 7. LLM key: security and privacy
 
@@ -626,8 +631,8 @@ Other: `node:sqlite` is marked experimental in Node docs (**GUESS** current stat
 Q1. Run TypeScript directly with Node type stripping, or compile `server/` with `tsc`?
 - Pick: type stripping, with `tsc` for typecheck only. Switch only if Node 24 rejects a file in phase a.
 
-Q2. Sync ordering: trust client `updated_at`, or stamp `server_received_at`?
-- Pick: trust client `updated_at` (same as today) and show clock offset in Settings. Revisit with a second device.
+Q2. Sync winner: which clock decides a conflict? (Delivery is settled: the pull follows server `rev`, plan 5.2 and 6.)
+- Pick: client `updated_at` decides the winner (same as today). Show clock offset from `/api/health` `server_time` in Settings. Revisit with a second device.
 
 Q3. Excel import in v1?
 - Pick: no. Ask users to export CSV. Revisit on request.

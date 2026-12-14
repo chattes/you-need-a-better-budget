@@ -55,14 +55,14 @@ describe('schema after migrate', () => {
     }
   });
 
-  it('records version 1 and is safe to run twice', () => {
-    expect(currentVersion(t.db)).toBe(1);
-    expect(migrate(t.db)).toBe(1);
+  it('records version 2 and is safe to run twice', () => {
+    expect(currentVersion(t.db)).toBe(2);
+    expect(migrate(t.db)).toBe(2);
     const count = t.db.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get();
-    expect(Number(count?.n)).toBe(1);
+    expect(Number(count?.n)).toBe(2);
   });
 
-  it('each entity table has exact columns: id (pk), data, updated_at, deleted_at (nullable)', () => {
+  it('each entity table has exact columns: id (pk), data, updated_at, deleted_at (nullable), rev (migration 2)', () => {
     for (const entity of ENTITY_NAMES) {
       const cols = t.db.prepare(`PRAGMA table_info(${entity})`).all() as Array<{
         name: string;
@@ -70,12 +70,26 @@ describe('schema after migrate', () => {
         pk: number;
         type: string;
       }>;
-      expect(cols).toHaveLength(4);
+      expect(cols).toHaveLength(5);
       const byName = Object.fromEntries(cols.map((c) => [c.name, c]));
       expect(byName.id).toMatchObject({ pk: 1, type: 'TEXT' });
       expect(byName.data).toMatchObject({ notnull: 1, pk: 0, type: 'TEXT' });
       expect(byName.updated_at).toMatchObject({ notnull: 1, pk: 0, type: 'TEXT' });
       expect(byName.deleted_at).toMatchObject({ notnull: 0, pk: 0, type: 'TEXT' });
+      expect(byName.rev).toMatchObject({ notnull: 1, pk: 0, type: 'INTEGER' });
     }
+  });
+
+  it('has one _rev index per entity table and the sync_meta counter at 0 on a new database', () => {
+    const indexes = t.db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE '%_rev'")
+      .all()
+      .map((row) => String(row.name));
+    expect(indexes).toHaveLength(12);
+    for (const entity of ENTITY_NAMES) {
+      expect(indexes).toContain(`${entity}_rev`);
+    }
+    const meta = t.db.prepare("SELECT value FROM sync_meta WHERE key = 'rev'").get();
+    expect(Number(meta?.value)).toBe(0);
   });
 });

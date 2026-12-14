@@ -1,4 +1,4 @@
-// Repository contracts shared by the IndexedDB cache and Google Sheets sync.
+// Repository contracts shared by the IndexedDB cache and server sync.
 
 export interface Change {
   entity: string;

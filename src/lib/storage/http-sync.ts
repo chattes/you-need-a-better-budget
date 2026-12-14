@@ -22,14 +22,18 @@ export function getHealth(fetcher?: Fetcher): Promise<HealthInfo> {
 export class HttpSyncClient implements SyncClient {
   constructor(private readonly fetcher?: Fetcher) {}
 
-  async pull(since: string, cursor: string | null = null): Promise<PullPage> {
-    const params = new URLSearchParams({ since, limit: String(PULL_LIMIT) });
+  async pull(sinceRev: number, cursor: string | null = null): Promise<PullPage> {
+    const params = new URLSearchParams({ since_rev: String(sinceRev), limit: String(PULL_LIMIT) });
     if (cursor) params.set('cursor', cursor);
     const body = await apiJson<PullPage>(`/sync/pull?${params.toString()}`, {}, this.fetcher);
+    // Without a revision the client cannot tell where to resume, so refuse the page.
+    if (!Number.isSafeInteger(body.server_rev)) {
+      throw new ApiError(200, 'bad_response', 'Server sent no sync revision.');
+    }
     return {
       changes: body.changes ?? [],
       next_cursor: body.next_cursor ?? null,
-      server_time: body.server_time
+      server_rev: body.server_rev
     };
   }
 

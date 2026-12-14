@@ -16,7 +16,10 @@ import { HttpSyncClient } from './http-sync';
 import { isSampleActive } from '$lib/sample/sample-data';
 import { getDeviceId } from '$lib/utils/date';
 
+/** Display time of the last successful sync (client clock). Not a pull cursor. */
 export const LAST_SYNC_KEY = 'last_synced_at';
+/** Server revision this browser has pulled up to. Stored as an integer string. The pull cursor. */
+export const LAST_REV_KEY = 'last_server_rev';
 /** Set once the first run has queued every local row for the server. */
 export const FIRST_PUSH_KEY = 'first_push_queued';
 /** A push is dropped after this many rejected tries (plan section 6). */
@@ -39,9 +42,11 @@ const SYNCABLE: EntityName[] = [
 ];
 
 export interface PullPage {
-  changes: Change[];
+  /** Each change carries the server rev it was written at. */
+  changes: Array<Change & { rev?: number }>;
   next_cursor: string | null;
-  server_time: string;
+  /** Server revision read at the start of the first page. Same value on every page of one pull. */
+  server_rev: number;
 }
 
 export interface PushResult {
@@ -59,8 +64,8 @@ export interface PushPage {
 
 /** Server client interface. The real one calls /api; tests inject a mock. */
 export interface SyncClient {
-  /** One page. Call again with `next_cursor` until it is null. */
-  pull(since: string, cursor?: string | null): Promise<PullPage>;
+  /** One page of changes after `sinceRev`. Call again with `next_cursor` until it is null. */
+  pull(sinceRev: number, cursor?: string | null): Promise<PullPage>;
   /** Sends every change in order. The client splits big lists into batches. */
   push(deviceId: string, changes: Change[]): Promise<PushPage>;
 }
@@ -92,6 +97,12 @@ function isNewer(remote: Row, local: Row | null): boolean {
 export async function getLastSyncedAt(): Promise<string | null> {
   const value = await getSetting(LAST_SYNC_KEY);
   return value && value !== EPOCH ? value : null;
+}
+
+/** Server revision the next pull starts after. 0 before the first sync. */
+export async function getLastRev(): Promise<number> {
+  const n = Number((await getSetting(LAST_REV_KEY)) ?? 0);
+  return Number.isSafeInteger(n) && n >= 0 ? n : 0;
 }
 
 /** Applies one server change to IndexedDB. Never queues an outbox entry. */
@@ -173,18 +184,21 @@ export async function syncNow(
 
   const lastSynced = (await getSetting(LAST_SYNC_KEY)) ?? EPOCH;
   try {
-    // Pull every page. The first page's server_time becomes the new last sync time.
+    // Pull every page after the stored rev. The rev only moves once all pages are merged.
+    // The first page's server_rev is the new mark: rows written during the pull come back next time.
+    const sinceRev = await getLastRev();
     let cursor: string | null = null;
-    let serverTime: string | null = null;
+    let nextRev: number | null = null;
     do {
-      const page: PullPage = await client.pull(lastSynced, cursor);
-      serverTime ??= page.server_time;
+      const page: PullPage = await client.pull(sinceRev, cursor);
+      nextRev ??= page.server_rev;
       for (const change of page.changes) {
         await mergeChange(change, lastSynced, result, onConflict);
       }
       cursor = page.next_cursor;
     } while (cursor);
-    await setSetting(LAST_SYNC_KEY, serverTime ?? new Date().toISOString());
+    if (nextRev !== null) await setSetting(LAST_REV_KEY, String(nextRev));
+    await setSetting(LAST_SYNC_KEY, new Date().toISOString());
 
     await queueFirstPush();
 

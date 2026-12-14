@@ -23,6 +23,12 @@ interface PushBody {
   server_time: string;
 }
 
+interface PullBody {
+  changes: { entity: string; id: string; operation: string; rev: number }[];
+  next_cursor: string | null;
+  server_rev: number;
+}
+
 describe('sync routes', () => {
   let t: TestDb;
   let app: ReturnType<typeof makeApp>;
@@ -41,6 +47,19 @@ describe('sync routes', () => {
     expect(res.status).toBe(200);
     return (await res.json()) as PushBody;
   }
+
+  /** query is '' or starts with '?', e.g. '?since_rev=2'. */
+  async function pull(query: string): Promise<PullBody> {
+    const res = await app.request(`/api/sync/pull${query}`);
+    expect(res.status).toBe(200);
+    return (await res.json()) as PullBody;
+  }
+
+  const counter = (): number =>
+    Number(t.db.prepare("SELECT value FROM sync_meta WHERE key = 'rev'").get()?.value);
+
+  const rowRev = (table: string, id: string): number =>
+    Number(t.db.prepare(`SELECT rev FROM ${table} WHERE id = ?`).get(id)?.rev);
 
   it('applies a new row, and a second identical push is skipped (idempotent)', async () => {
     const id = randomUUID();
@@ -205,27 +224,78 @@ describe('sync routes', () => {
     expect(seenPairs).toEqual(expectedPairs);
   });
 
-  it('pull returns deletes as operation "delete" and honours since', async () => {
+  it('pull returns deletes as operation "delete" and honours since_rev', async () => {
     const keep = randomUUID();
     const gone = randomUUID();
-    await push([upsert('rules', keep, at(1)), upsert('rules', gone, at(1))]);
-    await push([remove('rules', gone, at(5))]);
+    await push([upsert('rules', keep, at(1)), upsert('rules', gone, at(1))]); // revs 1, 2
+    await push([remove('rules', gone, at(5))]); // rev 3
 
-    const all = (await (await app.request('/api/sync/pull')).json()) as {
-      changes: { id: string; operation: string }[];
-    };
+    const all = await pull('');
     const deleted = all.changes.find((c) => c.id === gone);
     expect(deleted?.operation).toBe('delete');
     expect(all.changes.find((c) => c.id === keep)?.operation).toBe('upsert');
+    expect(all.server_rev).toBe(3);
 
-    const later = (await (await app.request(`/api/sync/pull?since=${encodeURIComponent(at(2))}`)).json()) as {
-      changes: { id: string }[];
-    };
-    expect(later.changes.map((c) => c.id)).toEqual([gone]);
+    const fromTwo = await pull('?since_rev=2');
+    expect(fromTwo.changes.map((c) => c.id)).toEqual([gone]);
+    expect(fromTwo.changes[0]?.operation).toBe('delete');
+
+    await push([upsert('rules', keep, at(6), { name: 'edited' })]); // rev 4
+    const fromServerRev = await pull(`?since_rev=${all.server_rev}`);
+    expect(fromServerRev.changes.map((c) => c.id)).toEqual([keep]);
   });
 
-  it('pull refuses a limit above 1000 and a bad cursor', async () => {
+  it('since_rev returns a late write with an old updated_at that a timestamp cursor would miss', async () => {
+    const early = randomUUID();
+    await push([upsert('goals', early, '2025-06-01T00:00:00.000Z')]);
+    const seen = await pull('?since_rev=0');
+    expect(seen.changes.map((c) => c.id)).toEqual([early]);
+
+    // Device C was offline. It now pushes an edit stamped in 2020.
+    const late = randomUUID();
+    const lateStamp = '2020-01-01T00:00:00.000Z';
+    const result = await push([upsert('goals', late, lateStamp)]);
+    expect(result.results[0]?.status).toBe('applied');
+
+    // The old timestamp cursor (updated_at > last seen time) would skip it.
+    expect(lateStamp > '2025-06-01T00:00:00.000Z').toBe(false);
+
+    const after = await pull(`?since_rev=${seen.server_rev}`);
+    expect(after.changes.map((c) => c.id)).toEqual([late]);
+  });
+
+  it('pull refuses a limit above 1000, a bad cursor, and a bad since_rev', async () => {
     expect((await app.request('/api/sync/pull?limit=1001')).status).toBe(400);
     expect((await app.request('/api/sync/pull?cursor=%%%')).status).toBe(400);
+    expect((await app.request('/api/sync/pull?since_rev=-1')).status).toBe(400);
+    expect((await app.request('/api/sync/pull?since_rev=abc')).status).toBe(400);
+  });
+
+  it('rev goes up by one per applied write, and a skipped write leaves rev alone', async () => {
+    const id = randomUUID();
+    const change = upsert('accounts', id, at(1), { balance: 1 });
+    expect(counter()).toBe(0);
+
+    await push([change]);
+    expect(counter()).toBe(1);
+    expect(rowRev('accounts', id)).toBe(1);
+
+    await push([change]); // identical, so skipped
+    expect(counter()).toBe(1);
+    expect(rowRev('accounts', id)).toBe(1);
+
+    await push([upsert('accounts', id, at(2), { balance: 2 })]); // newer, so applied
+    expect(counter()).toBe(2);
+    expect(rowRev('accounts', id)).toBe(2);
+  });
+
+  it('a batch with one applied and one skipped change bumps rev once', async () => {
+    const a = randomUUID();
+    const b = randomUUID();
+    await push([upsert('tags', a, at(1))]);
+    await push([upsert('tags', a, at(1)), upsert('tags', b, at(1))]); // a skipped, b applied
+    expect(counter()).toBe(2);
+    expect(rowRev('tags', a)).toBe(1);
+    expect(rowRev('tags', b)).toBe(2);
   });
 });
