@@ -1,0 +1,3 @@
+Date,Description,Amount,Category,Group,Type,Tags,Notes,Excluded from Budget,Account,Account Last 4,Bank,Original Amount,Original Currency,FX Rate
+2026-01-10,Bookshop,-12.50,Books,Fun,expense,,,FALSE,Chequing 4321,,,,,
+2026-01-11,Salary,2000.00,Pay,Income,income,,,FALSE,Chequing 4321,,,,,

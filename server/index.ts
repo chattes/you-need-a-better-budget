@@ -5,6 +5,7 @@ import { createApp } from './app.ts';
 import { assertCanStart, loadConfig } from './config.ts';
 import { migrate } from './db/migrations.ts';
 import { openDatabase } from './db/open.ts';
+import { getLlmConfig, KEY_UNREADABLE_MESSAGE } from './llm/config.ts';
 import { resolveKek } from './llm/crypto.ts';
 
 function main(): void {
@@ -28,6 +29,12 @@ function main(): void {
     process.exit(1);
   }
 
+  // A changed APP_SECRET does not stop the server. The saved key is marked unreadable instead.
+  const llm = getLlmConfig(db, kek);
+  if (llm.configured && !llm.usable) {
+    console.warn(`Warning: ${KEY_UNREADABLE_MESSAGE}`);
+  }
+
   if (config.exposedToNetwork && !config.authRequired) {
     console.warn('Warning: Server is open to your network with no login.');
   }
@@ -37,6 +44,7 @@ function main(): void {
     distDir: fileURLToPath(new URL('../dist', import.meta.url)),
     authRequired: config.authRequired,
     kek,
+    allowedHosts: config.allowedHosts,
   });
 
   serve({ fetch: app.fetch, hostname: config.host, port: config.port }, (info) => {

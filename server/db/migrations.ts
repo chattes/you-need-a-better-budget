@@ -9,7 +9,7 @@ export interface Migration {
 /**
  * Ordered, never edited after release. Migration 1 holds the phase a schema:
  * the 12 entity tables with indexes (plan 4.2) and the settings table (plan 4.3).
- * Later phases add their own migrations for llm_config, chat_*, import_* and summary_cache.
+ * Later phases add their own migrations for llm_config (3), import_* (4), and chat_* and summary_cache.
  */
 export const MIGRATIONS: readonly Migration[] = [
   {
@@ -125,6 +125,44 @@ CREATE TABLE llm_config (
   key_ciphertext BLOB NOT NULL,
   updated_at     TEXT NOT NULL
 );
+`,
+  },
+  {
+    version: 4,
+    name: 'phase c: import staging (import_batches, import_rows)',
+    sql: `
+CREATE TABLE import_batches (
+  id                 TEXT PRIMARY KEY,
+  status             TEXT NOT NULL CHECK (status IN ('uploaded', 'parsed', 'categorizing', 'ready', 'committed', 'cancelled')),
+  default_account_id TEXT NULL,
+  file_count         INTEGER NOT NULL,
+  row_count          INTEGER NOT NULL DEFAULT 0,
+  ai_input_tokens    INTEGER NOT NULL DEFAULT 0,
+  ai_output_tokens   INTEGER NOT NULL DEFAULT 0,
+  files_json         TEXT NOT NULL DEFAULT '[]',
+  created_at         TEXT NOT NULL,
+  updated_at         TEXT NOT NULL
+);
+
+CREATE TABLE import_rows (
+  id              TEXT PRIMARY KEY,
+  batch_id        TEXT NOT NULL REFERENCES import_batches(id) ON DELETE CASCADE,
+  source_file     TEXT NOT NULL,
+  row_no          INTEGER NOT NULL,
+  date            TEXT NOT NULL,            -- YYYY-MM-DD
+  amount_cents    INTEGER NOT NULL,         -- signed, expense negative
+  description_raw TEXT NOT NULL,
+  payee_clean     TEXT NOT NULL,
+  fitid           TEXT NULL,                -- OFX FITID when present
+  dedupe_key      TEXT NOT NULL,
+  is_duplicate    INTEGER NOT NULL DEFAULT 0 CHECK (is_duplicate IN (0, 1)),
+  decided_by      TEXT NOT NULL DEFAULT 'none' CHECK (decided_by IN ('none', 'rule', 'ai', 'user')),
+  proposal_json   TEXT NOT NULL DEFAULT '{}',
+  status          TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'skipped')),
+  account_id      TEXT NULL                 -- resolved account, null = not known yet
+);
+CREATE INDEX import_rows_batch ON import_rows(batch_id, row_no);
+CREATE INDEX import_rows_dedupe ON import_rows(dedupe_key);
 `,
   },
 ];

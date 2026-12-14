@@ -14,6 +14,8 @@ const MAX_API_KEY_LENGTH = 500;
 const MIN_API_KEY_LENGTH = 8;
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
+export const KEY_UNREADABLE_MESSAGE = 'Your saved AI key cannot be read. The secret changed. Enter the key again.';
+
 /** What GET /api/llm/config and PUT answer. Never holds the key. */
 export interface LlmConfigView {
   configured: boolean;
@@ -21,6 +23,10 @@ export interface LlmConfigView {
   base_url: string | null;
   model: string | null;
   key_last4: string | null;
+  /** False when no key is saved, or when the saved key cannot be opened with the current APP_SECRET. */
+  usable: boolean;
+  /** Only when a saved key cannot be opened. */
+  error?: { code: 'key_unreadable'; message: string };
 }
 
 const NOT_CONFIGURED: LlmConfigView = {
@@ -29,6 +35,7 @@ const NOT_CONFIGURED: LlmConfigView = {
   base_url: null,
   model: null,
   key_last4: null,
+  usable: false,
 };
 
 /** A bad input. The message is plain text and never holds the input value. */
@@ -36,6 +43,14 @@ export class LlmInputError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'LlmInputError';
+  }
+}
+
+/** The saved key exists but cannot be opened. Usually APP_SECRET changed. Fixed text, no key bytes. */
+export class KeyUnreadableError extends Error {
+  constructor() {
+    super(KEY_UNREADABLE_MESSAGE);
+    this.name = 'KeyUnreadableError';
   }
 }
 
@@ -72,6 +87,19 @@ function readRow(db: DatabaseSync): LlmRow | null {
     key_tag: Buffer.from(row.key_tag as Uint8Array),
     key_ciphertext: Buffer.from(row.key_ciphertext as Uint8Array),
   };
+}
+
+function sealedOf(row: LlmRow): SealedSecret {
+  return { iv: row.key_iv, tag: row.key_tag, ciphertext: row.key_ciphertext };
+}
+
+/** Opens the saved key. Throws KeyUnreadableError when the KEK does not match. */
+function openRowKey(row: LlmRow, kek: Buffer): string {
+  try {
+    return openSecret(sealedOf(row), kek);
+  } catch {
+    throw new KeyUnreadableError();
+  }
 }
 
 /**
@@ -140,20 +168,35 @@ function parseApiKey(raw: string): string {
   return key;
 }
 
-export function getLlmConfig(db: DatabaseSync): LlmConfigView {
+/** Reports whether the saved key opens with this KEK. Never returns the key. */
+function canOpen(row: LlmRow, kek: Buffer): boolean {
+  try {
+    openRowKey(row, kek);
+    return true;
+  } catch (err) {
+    if (err instanceof KeyUnreadableError) return false;
+    throw err;
+  }
+}
+
+export function getLlmConfig(db: DatabaseSync, kek: Buffer): LlmConfigView {
   const row = readRow(db);
   if (!row) return NOT_CONFIGURED;
+  const usable = canOpen(row, kek);
   return {
     configured: true,
     provider: row.provider,
     base_url: row.base_url,
     model: row.model,
     key_last4: row.key_last4,
+    usable,
+    ...(usable ? {} : { error: { code: 'key_unreadable' as const, message: KEY_UNREADABLE_MESSAGE } }),
   };
 }
 
 /**
  * Saves provider, base URL and model. An empty api_key keeps the stored key.
+ * An empty api_key may only keep the key when provider and base URL are unchanged.
  * The key is sealed with the KEK before it is written. Throws LlmInputError on bad input.
  */
 export function putLlmConfig(db: DatabaseSync, kek: Buffer, input: unknown, now: Date): LlmConfigView {
@@ -173,7 +216,11 @@ export function putLlmConfig(db: DatabaseSync, kek: Buffer, input: unknown, now:
     sealed = sealSecret(newKey, kek);
     last4 = newKey.slice(-4);
   } else if (existing) {
-    sealed = { iv: existing.key_iv, tag: existing.key_tag, ciphertext: existing.key_ciphertext };
+    // The stored key would be sent to whatever address is saved, so a change of either one needs the key again.
+    if (existing.provider !== provider || existing.base_url !== baseUrl) {
+      throw new LlmInputError('Enter the key again when you change the provider or address.');
+    }
+    sealed = sealedOf(existing);
     last4 = existing.key_last4;
   } else {
     throw new LlmInputError('Enter an API key. No key is saved yet.');
@@ -193,7 +240,7 @@ export function putLlmConfig(db: DatabaseSync, kek: Buffer, input: unknown, now:
        updated_at = excluded.updated_at`,
   ).run(provider, baseUrl, model, last4, sealed.iv, sealed.tag, sealed.ciphertext, now.toISOString());
 
-  return getLlmConfig(db);
+  return getLlmConfig(db, kek);
 }
 
 /** Deletes the row, and with it the key. */
@@ -202,13 +249,12 @@ export function deleteLlmConfig(db: DatabaseSync): { configured: false } {
   return { configured: false };
 }
 
-/** Decrypts the stored key for one provider call. Null when no key is saved. Never send this to a client. */
+/**
+ * Decrypts the stored key for one provider call. Null when no key is saved.
+ * Throws KeyUnreadableError when the key cannot be opened. Never send the result to a client.
+ */
 export function getProviderSettings(db: DatabaseSync, kek: Buffer): ProviderSettings | null {
   const row = readRow(db);
   if (!row) return null;
-  const apiKey = openSecret(
-    { iv: row.key_iv, tag: row.key_tag, ciphertext: row.key_ciphertext },
-    kek,
-  );
-  return { provider: row.provider, baseUrl: row.base_url, model: row.model, apiKey };
+  return { provider: row.provider, baseUrl: row.base_url, model: row.model, apiKey: openRowKey(row, kek) };
 }

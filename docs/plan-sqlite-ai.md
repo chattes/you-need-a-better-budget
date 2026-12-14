@@ -291,7 +291,7 @@ Auth: none in v1. With `AUTH_REQUIRED=true` the server refuses to start (section
 |---|---|---|---|---|
 | POST | `/api/import/batches` | multipart: `files[]` (max 20 files, 10 MB each, 25 MB total), optional `default_account_id` | 201 `{ "id", "status": "parsed", "files": [{ "name", "kind": "csv\|ofx\|qfx\|pdf", "rows", "account_guess", "period": {start,end}\|null, "warnings": [] }] }` | Parse, detect, normalise, dedupe. No AI, no rules. Body limit via Hono `bodyLimit`. |
 | GET | `/api/import/batches/:id` | none | `{ "id", "status", "row_count", "duplicate_count", "ai": { "input_tokens", "output_tokens", "cap_tokens", "cap_reached" } }` | Poll target. |
-| POST | `/api/import/batches/:id/categorize` | `{}` | SSE (5.8) | Rules, then AI batches (8.6). No key → 409 `ai_not_configured`; the UI then says rules-only. |
+| POST | `/api/import/batches/:id/categorize` | `{}` | SSE (5.8) | Rules, then AI batches (8.6). No key → rules only, `batch_done` with `ai: false` (changed from 409 in phase c). Daily cap reached → 429 `cap_reached` before any AI call. |
 | GET | `/api/import/batches/:id/rows?status=&duplicates=hide\|show&limit=200&offset=0` | none | `{ "rows": [ImportRow], "total" }` | `ImportRow` = `{ id, source_file, row_no, date, amount_cents, description_raw, payee_clean, is_duplicate, decided_by, proposal, status }`. |
 | PATCH | `/api/import/rows/:rowId` | `{ "status?", "payee_clean?", "category_id?": uuid\|null, "type?", "tags?": [uuid] }` | `ImportRow` | `category_id` sets `decided_by = 'user'`. |
 | POST | `/api/import/batches/:id/approve` | `{ "all_pending": true }` or `{ "row_ids": [] }` | `{ "approved": n }` | Never approves duplicates. |
@@ -427,7 +427,8 @@ Privacy page (phase a): add one paragraph with the same facts. Remove Google wor
 - Synced as the `rules` entity.
 
 ### 8.8 With no AI key
-- Stages 1–6, 8 (rule-based flags only), 9, 10 still run.
+- Stages 1–6, 8 (rule-based flags only), 9, 10 still run. Phase c: categorise with no key returns `batch_done` `ai: false` (no 409).
+- Phase c: PDF rows are read by AI at upload (not at categorise), because dedupe needs the rows. No key → PDF listed as skipped with "PDF needs an AI key".
 - Import page text: "AI is off. Rules and matching still work. Add a key in Settings to categorise the rest with AI."
 
 ## 9. Chat

@@ -11,6 +11,10 @@ export interface LlmConfig {
   base_url: string | null;
   model: string | null;
   key_last4: string | null;
+  /** False when no key is saved, or when the saved key cannot be read (APP_SECRET changed). */
+  usable: boolean;
+  /** Set only when the saved key cannot be read. */
+  error?: { code: 'key_unreadable'; message: string };
 }
 
 /** Body for PUT. An empty api_key keeps the key already saved on the server. */

@@ -10,7 +10,27 @@ describe('loadConfig', () => {
       dataDir: './data',
       authRequired: false,
       exposedToNetwork: false,
+      allowedHosts: [],
     });
+  });
+
+  it('reads ALLOWED_HOSTS as a comma list of host names, port ignored', () => {
+    expect(loadConfig({ ALLOWED_HOSTS: 'ynbb.lan, 192.168.1.10:8787,' }).allowedHosts).toEqual(['ynbb.lan', '192.168.1.10']);
+    expect(loadConfig({ ALLOWED_HOSTS: '' }).allowedHosts).toEqual([]);
+  });
+
+  it('refuses an ALLOWED_HOSTS entry that is not a host name, without echoing it', () => {
+    expect(() => loadConfig({ ALLOWED_HOSTS: 'bad host!' })).toThrow('ALLOWED_HOSTS must be a comma list of host names');
+  });
+
+  it('treats an empty APP_SECRET as not set, as Docker Compose passes it', () => {
+    expect(loadConfig({ APP_SECRET: '' }).appSecret).toBeUndefined();
+  });
+
+  it('refuses an APP_SECRET made of one repeated character, and one shorter than 32', () => {
+    expect(() => loadConfig({ APP_SECRET: 'x'.repeat(40) })).toThrow('APP_SECRET must not be one repeated character');
+    expect(() => loadConfig({ APP_SECRET: 'x'.repeat(31) })).toThrow('APP_SECRET must be at least 32 characters.');
+    expect(loadConfig({ APP_SECRET: `abc${'x'.repeat(40)}` }).appSecret).toBeDefined();
   });
 
   it('flags a non-loopback HOST as exposed to the network', () => {

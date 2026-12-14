@@ -1,4 +1,5 @@
 import { APP_SECRET_MIN_LENGTH } from './llm/crypto.ts';
+import { parseAllowedHosts } from './middleware/local-guard.ts';
 
 export interface ServerConfig {
   host: string;
@@ -9,6 +10,8 @@ export interface ServerConfig {
   exposedToNetwork: boolean;
   /** APP_SECRET, when set. Seeds the key-encryption key for the AI key (plan 7). */
   appSecret?: string;
+  /** Extra host names the Host header may use, from ALLOWED_HOSTS. Port ignored. */
+  allowedHosts: string[];
 }
 
 export const LOGIN_NOT_BUILT_MESSAGE = 'Login is not built yet. See docs/plan-sqlite-ai.md section 14.';
@@ -31,10 +34,14 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     throw new Error('AUTH_REQUIRED must be true or false.');
   }
 
-  // Set but short is an error, not a silent fallback. The value is never echoed.
-  const appSecret = env.APP_SECRET;
+  // An empty value (as Docker Compose passes it when unset) means not set.
+  // Set but weak is an error, not a silent fallback. The value is never echoed.
+  const appSecret = env.APP_SECRET === undefined || env.APP_SECRET === '' ? undefined : env.APP_SECRET;
   if (appSecret !== undefined && appSecret.length < APP_SECRET_MIN_LENGTH) {
     throw new Error(`APP_SECRET must be at least ${APP_SECRET_MIN_LENGTH} characters.`);
+  }
+  if (appSecret !== undefined && new Set(appSecret).size === 1) {
+    throw new Error('APP_SECRET must not be one repeated character. Use a long random text.');
   }
 
   return {
@@ -44,6 +51,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     authRequired: authText === 'true',
     exposedToNetwork: !LOOPBACK_HOSTS.has(host),
     appSecret,
+    allowedHosts: parseAllowedHosts(env.ALLOWED_HOSTS),
   };
 }
 

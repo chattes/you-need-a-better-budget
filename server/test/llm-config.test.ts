@@ -54,6 +54,7 @@ describe('AI key config routes', () => {
       base_url: 'https://openrouter.ai/api/v1',
       model: 'test/model-1',
       key_last4: 'abcd',
+      usable: true,
     });
 
     const get = await app.request('/api/llm/config');
@@ -69,6 +70,7 @@ describe('AI key config routes', () => {
       provider: 'openai_compatible',
       model: 'test/model-1',
       key_last4: 'abcd',
+      usable: true,
     });
   });
 
@@ -163,6 +165,7 @@ describe('AI key config routes', () => {
       base_url: null,
       model: null,
       key_last4: null,
+      usable: false,
     });
     const state = (await (await app.request('/api/state')).json()) as { llm: { configured: boolean } };
     expect(state.llm.configured).toBe(false);

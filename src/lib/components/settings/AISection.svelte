@@ -108,9 +108,11 @@
   <p class="muted">AI features are optional. They stay off until you add a key.</p>
 
   {#if config}
-    <p class="status" class:on={config.configured}>
-      {#if config.configured}
+    <p class="status" class:on={config.configured && config.usable}>
+      {#if config.configured && config.usable}
         AI is on. Key saved, ends in ••••{config.key_last4}.
+      {:else if config.configured}
+        Your saved AI key cannot be read. The secret changed. Enter the key again.
       {:else}
         AI is off. No key saved.
       {/if}
@@ -142,13 +144,18 @@
     />
   </Field>
 
-  <Field label="API key" hint="Paste it once. It is not shown again.">
+  <Field
+    label="API key"
+    hint={config?.configured && !config.usable
+      ? 'Enter key again. The saved key cannot be read.'
+      : 'Paste it once. It is not shown again.'}
+  >
     <input type="password" autocomplete="off" bind:value={apiKey} disabled={working} />
   </Field>
 
   <div class="actions">
     <Button onclick={() => void save()} disabled={working}>Save</Button>
-    <Button variant="secondary" onclick={() => void test()} disabled={working || !config?.configured}>
+    <Button variant="secondary" onclick={() => void test()} disabled={working || !config?.usable}>
       Test connection
     </Button>
     <Button variant="ghost" onclick={() => void removeKey()} disabled={working || !config?.configured}>
@@ -163,10 +170,16 @@
   <aside class="privacy">
     <p class="privacy-title"><strong>Your AI key</strong></p>
     <p>
-      If you add a key, the AI features send your budget data to the AI company you picked. That happens only
-      when you use chat, import, or the summary, and only the text each feature needs is sent. Your key is saved
-      on this computer, in your budget server's database, scrambled so it cannot be read without the secret. The
-      app never shows your full key again. You can delete it at any time, and the AI features turn off.
+      Right now the only AI feature is Test connection. It sends one short test message to the AI company you
+      picked, and only when you press the button.
+    </p>
+    <p>
+      When AI features are added to chat, import and the summary, they will send only the text each needs.
+    </p>
+    <p>
+      Your key is saved on this computer, in your budget server's database, scrambled (encrypted). Set APP_SECRET
+      to keep the secret apart from your data file. The app never shows your full key again. You can delete it at
+      any time, and the AI features turn off.
     </p>
     <p>Without a key, the budget, CSV import, and rules still work. Nothing is sent to an AI company.</p>
   </aside>

@@ -43,7 +43,12 @@ export const PROVIDER_TIMEOUT_MS = 60_000;
 export const ANTHROPIC_BASE_URL = 'https://api.anthropic.com';
 const ANTHROPIC_VERSION = '2023-06-01';
 
-export type ProviderErrorCode = 'provider_error' | 'provider_timeout';
+/** A whole non-stream answer, or one stream line, may not be longer than 1 MB. */
+export const MAX_ANSWER_BYTES = 1024 * 1024;
+export const MAX_SSE_LINE_CHARS = 1024 * 1024;
+
+/** provider_error: call failed or non-2xx. provider_timeout: over 60 s. bad_response: 2xx but not a usable answer. */
+export type ProviderErrorCode = 'provider_error' | 'provider_timeout' | 'bad_response';
 
 /**
  * A provider call failed. The message is fixed text built from the code and the HTTP status only.
@@ -63,6 +68,7 @@ export class ProviderError extends Error {
 
 function providerMessage(code: ProviderErrorCode, status: number | null): string {
   if (code === 'provider_timeout') return 'The AI provider did not answer within 60 seconds.';
+  if (code === 'bad_response') return 'The AI provider answered, but not in the expected way.';
   if (status === null) return 'Could not reach the AI provider.';
   if (status === 401 || status === 403) return `The AI provider refused the key or the model (HTTP ${status}).`;
   return `The AI provider answered with HTTP ${status}.`;
@@ -189,6 +195,8 @@ async function* sseData(res: Response): AsyncGenerator<string> {
         if (line.startsWith('data:')) yield line.slice(5).trimStart();
         newline = buffer.indexOf('\n');
       }
+      // What is left is an unfinished line. Too long means the provider is not sending normal events.
+      if (buffer.length > MAX_SSE_LINE_CHARS) throw badResponse();
     }
     const tail = buffer.replace(/\r$/, '');
     if (tail.startsWith('data:')) yield tail.slice(5).trimStart();
@@ -212,11 +220,15 @@ function asNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
+function badResponse(): ProviderError {
+  return new ProviderError('bad_response', null);
+}
+
 function parseJsonObject(text: string): Json {
   try {
     return asObject(JSON.parse(text));
   } catch {
-    throw new ProviderError('provider_error', null);
+    throw badResponse();
   }
 }
 
@@ -226,8 +238,41 @@ function parseToolInput(text: string): unknown {
   try {
     return JSON.parse(text) as unknown;
   } catch {
-    throw new ProviderError('provider_error', null);
+    throw badResponse();
   }
+}
+
+/** Reads a response body as text. More than maxBytes is refused with bad_response. */
+async function readCapped(res: Response, maxBytes: number): Promise<string> {
+  if (!res.body) return '';
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) throw badResponse();
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
+
+/** A whole non-stream answer must be one JSON object of at most 1 MB. Anything else is bad_response. */
+async function readAnswerJson(res: Response): Promise<Json> {
+  const text = await readCapped(res, MAX_ANSWER_BYTES);
+  let value: unknown;
+  try {
+    value = JSON.parse(text) as unknown;
+  } catch {
+    throw badResponse();
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw badResponse();
+  return value as Json;
 }
 
 /** For replaying a stored tool call: keep what parses, otherwise send an empty object. */
@@ -289,10 +334,14 @@ function anthropicChat(settings: ProviderSettings, transport: Transport, req: Ch
 }
 
 async function* anthropicJson(res: Response, estimatedInput: number): AsyncGenerator<ProviderEvent> {
-  const body = asObject(await res.json().catch(() => null));
+  const body = await readAnswerJson(res);
+  const blocks = asArray(body.content).map(asObject);
+  const hasText = blocks.some((b) => b.type === 'text' && asString(b.text) !== '');
+  const hasToolUse = blocks.some((b) => b.type === 'tool_use');
+  // No text and no tool call means there is no answer to show.
+  if (!hasText && !hasToolUse) throw badResponse();
   let outChars = 0;
-  for (const block of asArray(body.content)) {
-    const b = asObject(block);
+  for (const b of blocks) {
     if (b.type === 'text') {
       const text = asString(b.text);
       outChars += text.length;
@@ -410,11 +459,16 @@ function openAiChat(settings: ProviderSettings, transport: Transport, req: ChatR
 }
 
 async function* openAiJson(res: Response, estimatedInput: number): AsyncGenerator<ProviderEvent> {
-  const body = asObject(await res.json().catch(() => null));
-  const message = asObject(asObject(asArray(body.choices)[0]).message);
+  const body = await readAnswerJson(res);
+  const first = asArray(body.choices)[0];
+  if (first === undefined) throw badResponse();
+  const message = asObject(asObject(first).message);
   const text = asString(message.content);
+  const toolCalls = asArray(message.tool_calls);
+  // No text and no tool call means there is no answer to show.
+  if (text === '' && toolCalls.length === 0) throw badResponse();
   if (text) yield { type: 'text_delta', text };
-  for (const call of asArray(message.tool_calls)) {
+  for (const call of toolCalls) {
     const c = asObject(call);
     const fn = asObject(c.function);
     yield { type: 'tool_call', id: asString(c.id), name: asString(fn.name), input: parseToolInput(asString(fn.arguments)) };

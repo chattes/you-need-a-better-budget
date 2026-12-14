@@ -1,6 +1,7 @@
 import type { CategorizationRule, Tag } from '$lib/domain/types';
 import { IdbRepository, makeEntityId } from '$lib/storage/indexeddb';
 import { getDeviceId, nowIso } from '$lib/utils/date';
+import { matchRule as matchRuleShared } from '../../../shared/rule-match.ts';
 
 const ruleRepo = new IdbRepository<CategorizationRule>('rules');
 const tagRepo = new IdbRepository<Tag>('tags');
@@ -66,18 +67,9 @@ function createLabelsStore() {
     tags = tags.filter((t) => t.id !== id);
   }
 
-  /** The category a rule gives for a description, or null. Longest pattern wins. */
+  /** The category a rule gives for a description, or null. Longest pattern wins (shared/rule-match.ts). */
   function matchRule(description: string): CategorizationRule | null {
-    const text = description.trim().toLowerCase();
-    if (!text) return null;
-    let best: CategorizationRule | null = null;
-    for (const r of rules) {
-      const pattern = r.merchant_pattern.toLowerCase();
-      if (pattern && text.includes(pattern) && (!best || pattern.length > best.merchant_pattern.length)) {
-        best = r;
-      }
-    }
-    return best;
+    return matchRuleShared(description, rules);
   }
 
   return {

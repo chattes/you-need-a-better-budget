@@ -2,7 +2,15 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { Context } from 'hono';
 import type { DatabaseSync } from 'node:sqlite';
-import { deleteLlmConfig, getLlmConfig, getProviderSettings, LlmInputError, putLlmConfig } from './config.ts';
+import {
+  deleteLlmConfig,
+  getLlmConfig,
+  getProviderSettings,
+  KEY_UNREADABLE_MESSAGE,
+  KeyUnreadableError,
+  LlmInputError,
+  putLlmConfig,
+} from './config.ts';
 import {
   createProvider,
   PROVIDER_TIMEOUT_MS,
@@ -41,7 +49,7 @@ export function llmRoutes(deps: LlmDeps): Hono {
   const routes = new Hono();
   const makeProvider = deps.providerFactory ?? ((settings: ProviderSettings) => createProvider(settings, { fetch: deps.fetch }));
 
-  routes.get('/config', (c) => c.json(getLlmConfig(deps.db)));
+  routes.get('/config', (c) => c.json(getLlmConfig(deps.db, deps.kek)));
 
   routes.put(
     '/config',
@@ -68,7 +76,15 @@ export function llmRoutes(deps: LlmDeps): Hono {
   routes.delete('/config', (c) => c.json(deleteLlmConfig(deps.db)));
 
   routes.post('/test', async (c) => {
-    const settings = getProviderSettings(deps.db, deps.kek);
+    let settings: ProviderSettings | null;
+    try {
+      settings = getProviderSettings(deps.db, deps.kek);
+    } catch (err) {
+      if (err instanceof KeyUnreadableError) {
+        return c.json({ error: { code: 'key_unreadable', message: KEY_UNREADABLE_MESSAGE } }, 409);
+      }
+      throw err;
+    }
     if (!settings) {
       return c.json({ error: { code: 'ai_not_configured', message: 'No AI key is saved yet.' } }, 409);
     }

@@ -99,7 +99,9 @@ describe('key-encryption key sources', () => {
     expect(message).not.toContain(short);
   });
 
-  it('accepts an APP_SECRET of 32 characters', () => {
-    expect(loadConfig({ APP_SECRET: 'x'.repeat(32) }).appSecret).toBe('x'.repeat(32));
+  it('accepts an APP_SECRET of 32 characters that are not all the same', () => {
+    // Was 'x' repeated 32 times. One repeated character is refused now (config.test.ts).
+    const secret = 'abcdefghijklmnopqrstuvwxyz012345';
+    expect(loadConfig({ APP_SECRET: secret }).appSecret).toBe(secret);
   });
 });

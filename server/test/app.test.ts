@@ -14,14 +14,14 @@ describe('health, state and login guard', () => {
     t.close();
   });
 
-  it('GET /api/health reports ok and schema version 3', async () => {
+  it('GET /api/health reports ok and schema version 4', async () => {
     const body = (await (await makeApp(t.db, DIST).request('/api/health')).json()) as {
       ok: boolean;
       schema_version: number;
       server_time: string;
     };
     expect(body.ok).toBe(true);
-    expect(body.schema_version).toBe(3);
+    expect(body.schema_version).toBe(4);
     expect(Number.isNaN(Date.parse(body.server_time))).toBe(false);
   });
 
@@ -29,7 +29,7 @@ describe('health, state and login guard', () => {
     const body = await (await makeApp(t.db, DIST).request('/api/state')).json();
     expect(body).toEqual({
       auth_required: false,
-      llm: { configured: false, provider: null, model: null, key_last4: null },
+      llm: { configured: false, provider: null, model: null, key_last4: null, usable: false },
       sample_active: false,
     });
   });
