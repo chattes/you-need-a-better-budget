@@ -10,6 +10,8 @@
     FLAG_ORDER,
     flagsOf,
     isDuplicate,
+    leftOutReason,
+    leftOutRows,
     rowsForFilter,
     type ReviewFilter,
   } from './review';
@@ -40,6 +42,7 @@
   const visible = $derived(rowsForFilter(s.rows, s.filter));
   const shownRows = $derived(visible.slice(0, s.shown));
   const duplicates = $derived(s.rows.filter((r) => isDuplicate(r)));
+  const leftOut = $derived(leftOutRows(s.rows));
   const filterCount = $derived({
     needs: rowsForFilter(s.rows, 'needs').length,
     all: rowsForFilter(s.rows, 'all').length,
@@ -80,6 +83,13 @@
         remember: value !== NONE && remember[row.id] === true,
       });
     }
+    busyRow = null;
+  }
+
+  /** Puts a left-out row back in as a normal pending row. The server keeps it that way on the next sort. */
+  async function includeAnyway(row: ImportRow) {
+    busyRow = row.id;
+    await flow.patchRow(row.id, { status: 'pending' });
     busyRow = null;
   }
 
@@ -136,6 +146,10 @@
     <div class="card" role="listitem"><strong>{counts.needsLook}</strong> {COPY.summaryLook}</div>
     <div class="card" role="listitem"><strong>{counts.transfers}</strong> {COPY.summaryTransfers}</div>
   </div>
+
+  {#if counts.leftOut > 0}
+    <p class="left-out-note">{COPY.leftOutLine(counts.leftOut)}</p>
+  {/if}
 
   <div class="approve-row">
     <Button onclick={() => void approveAll()} disabled={counts.ready === 0 || s.busy}>
@@ -234,6 +248,24 @@
     {#if visible.length > s.shown}
       <div class="more"><Button variant="secondary" onclick={() => flow.showMore()}>{COPY.showMore}</Button></div>
     {/if}
+  {/if}
+
+  {#if leftOut.length > 0}
+    <details class="left-out">
+      <summary>{COPY.leftOutSummary(leftOut.length)}</summary>
+      <p class="muted">{COPY.leftOutHint}</p>
+      <ul>
+        {#each leftOut as row (row.id)}
+          <li class:busy={busyRow === row.id}>
+            <span>{row.date}</span>
+            <span>{row.payee_clean}</span>
+            <span class="amt">{formatCents(row.amount_cents)}</span>
+            <span class="muted">{leftOutReason(row) ?? COPY.leftOutReason}</span>
+            <button class="link" disabled={busyRow === row.id} onclick={() => void includeAnyway(row)}>{COPY.leftOutInclude}</button>
+          </li>
+        {/each}
+      </ul>
+    </details>
   {/if}
 
   {#if duplicates.length > 0}
@@ -400,6 +432,33 @@
   .dupes ul {
     padding-left: var(--space-4);
     font-size: var(--font-size-sm);
+  }
+  .left-out-note {
+    font-size: var(--font-size-sm);
+    color: var(--color-text-secondary);
+    margin: 0 0 var(--space-3);
+  }
+  .left-out {
+    margin-top: var(--space-4);
+    background: var(--color-surface);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-card);
+    padding: var(--space-3) var(--space-4);
+  }
+  .left-out summary {
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .left-out ul {
+    padding-left: var(--space-4);
+    font-size: var(--font-size-sm);
+  }
+  .left-out li {
+    display: flex;
+    gap: var(--space-3);
+    flex-wrap: wrap;
+    align-items: center;
+    padding: var(--space-1) 0;
   }
   .muted {
     color: var(--color-text-secondary);

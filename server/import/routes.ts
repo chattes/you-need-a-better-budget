@@ -306,6 +306,14 @@ export function importRoutes(deps: ImportDeps): Hono {
       }
 
       const proposal = JSON.parse(String(row.proposal_json)) as Proposal;
+      // "Include anyway": a row left out as a move between own accounts comes back as a normal row.
+      // kept_by_user stops the next categorise run from pairing it again.
+      if (p.status === 'pending' && String(row.status) === 'skipped' && proposal.internal_pair === true) {
+        delete proposal.internal_pair;
+        delete proposal.pair_id;
+        delete proposal.skip_reason;
+        proposal.kept_by_user = true;
+      }
       let decidedBy = String(row.decided_by);
       if (p.category_id !== undefined) {
         proposal.category_id = p.category_id;

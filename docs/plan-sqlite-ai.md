@@ -391,6 +391,9 @@ Privacy page (phase a): add one paragraph with the same facts. Remove Google wor
 6. Rules, no AI: longest substring match on `payee_clean`, same as `rules.svelte.ts`. Sets `decided_by = 'rule'`.
 7. AI categorise (only rows without a category, only with a key): batches (8.6). Output per row: `type`, `category_id` (existing id or null), `tags`, `flags` (`transfer`, `credit_card_payment`, `refund`, `subscription`, `income`), `payee_clean`, `confidence` 0–1.
 8. Flags are suggestions: transfer or credit-card payment → type `transfer`, paired on Review (same absolute amount, opposite sign, different accounts, within 3 days); refund → `refund`; income → `income`; subscription → suggest a `subscriptions` row (created only on commit with consent).
+   Decision (2026-12-13, final): the whole import goes into ONE household account, so a bank debit and its card credit land in the same account. A same-account pair (same absolute amount, opposite sign, different `source_file`, within 3 days, a transfer flag or a payee keyword on one row) is left out: both rows `skipped`, proposal `internal_pair: true`, `pair_id`, `skip_reason`. They are not written, not duplicates, and not blocking. Keywords are in `TRANSFER_KEYWORDS` (server/import/transfers.ts).
+   Re-import of the same files comes back as `skipped` again (the pair forms again). Review shows a "Left out (N)" section with "Include anyway" (PATCH `status: pending`, sets `kept_by_user`, so the row is never paired again).
+   Known limit: pairing runs inside one batch. A bank file and a card file uploaded in separate batches are not paired.
 9. Review (`ImportPage.svelte`): filters (needs review, duplicates, flagged). Approve all pending, approve one, skip, change category or payee. "Remember this" creates a rule (8.7).
 10. Commit: list missing accounts, categories, groups; user confirms; then write.
 

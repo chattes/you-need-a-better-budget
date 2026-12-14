@@ -61,6 +61,14 @@ export const COPY = {
   summaryAlready: 'already in your budget',
   summaryLook: 'need a look',
   summaryTransfers: 'transfers',
+  leftOutLine: (n: number) =>
+    n === 1
+      ? '1 move between your own accounts was left out so it is not counted twice.'
+      : `${n} moves between your own accounts were left out so they are not counted twice.`,
+  leftOutSummary: (n: number) => `Left out (${n})`,
+  leftOutHint: 'Money that moved between your own accounts shows up twice: once as money out and once as money in. Both rows are left out. Include a row only if you want it counted.',
+  leftOutReason: 'Moved between your own accounts. Left out so it is not counted twice.',
+  leftOutInclude: 'Include anyway',
   approveAll: (n: number) => `Approve all ${n} sorted items`,
   approveNone: 'Nothing is ready to approve yet.',
   filterLook: 'Needs a look',

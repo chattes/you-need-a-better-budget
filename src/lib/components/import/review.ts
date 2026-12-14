@@ -31,6 +31,20 @@ export function needsLook(row: ImportRow): boolean {
   return !isDuplicate(row) && row.status === 'pending' && !isReady(row);
 }
 
+/**
+ * Left out by the server as one leg of a move between the user's own accounts (status skipped, proposal
+ * internal_pair). Not counted as spending and not written at commit, until the user includes it.
+ */
+export function isLeftOut(row: ImportRow): boolean {
+  return !isDuplicate(row) && row.status === 'skipped' && row.proposal?.internal_pair === true;
+}
+
+/** Plain reason from the server for a left-out row. Null when the server sent none. */
+export function leftOutReason(row: ImportRow): string | null {
+  const reason = row.proposal?.skip_reason;
+  return typeof reason === 'string' && reason.trim() !== '' ? reason : null;
+}
+
 export function isTransfer(row: ImportRow): boolean {
   const flags = flagsOf(row);
   return row.proposal?.type === 'transfer' || flags.includes('transfer') || flags.includes('credit_card_payment');
@@ -45,6 +59,8 @@ export interface ReviewCounts {
   alreadyIn: number;
   /** Non-duplicate rows that are transfers or card payments. */
   transfers: number;
+  /** Legs of moves between own accounts, left out so they are not counted twice. Not in the other counts. */
+  leftOut: number;
   /** Non-duplicate rows still pending (ready + needs a look). Commit is refused while this is above 0. */
   pending: number;
   approved: number;
@@ -52,10 +68,14 @@ export interface ReviewCounts {
 }
 
 export function countRows(rows: readonly ImportRow[]): ReviewCounts {
-  const c: ReviewCounts = { ready: 0, needsLook: 0, alreadyIn: 0, transfers: 0, pending: 0, approved: 0, skipped: 0 };
+  const c: ReviewCounts = { ready: 0, needsLook: 0, alreadyIn: 0, transfers: 0, leftOut: 0, pending: 0, approved: 0, skipped: 0 };
   for (const row of rows) {
     if (isDuplicate(row)) {
       c.alreadyIn++;
+      continue;
+    }
+    if (isLeftOut(row)) {
+      c.leftOut++;
       continue;
     }
     if (row.status === 'approved') c.approved++;
@@ -70,9 +90,12 @@ export function countRows(rows: readonly ImportRow[]): ReviewCounts {
   return c;
 }
 
-/** Rows for one filter tab. Duplicates are never in these lists (they sit in their own closed section). */
+/**
+ * Rows for one filter tab. Duplicates and left-out rows are never in these lists: duplicates sit in their
+ * own closed section, left-out rows in the "Left out" section.
+ */
 export function rowsForFilter(rows: readonly ImportRow[], filter: ReviewFilter): ImportRow[] {
-  const visible = rows.filter((r) => !isDuplicate(r));
+  const visible = rows.filter((r) => !isDuplicate(r) && !isLeftOut(r));
   if (filter === 'needs') return visible.filter(needsLook);
   if (filter === 'flagged') return visible.filter((r) => flagsOf(r).length > 0);
   return visible;
@@ -81,6 +104,11 @@ export function rowsForFilter(rows: readonly ImportRow[], filter: ReviewFilter):
 /** Ids for "Approve all": ready rows only. Never duplicates, never rows still needing a look. */
 export function readyIds(rows: readonly ImportRow[]): string[] {
   return rows.filter(isReady).map((r) => r.id);
+}
+
+/** The left-out rows, in file order. */
+export function leftOutRows(rows: readonly ImportRow[]): ImportRow[] {
+  return rows.filter(isLeftOut);
 }
 
 /** Rows the server would refuse to commit. Used to show "N items still need a look" before sending. */

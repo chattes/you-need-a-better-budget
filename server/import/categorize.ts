@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { matchRule } from '../../shared/rule-match.ts';
 import { askAi, extractJson, type AiReply } from './ai.ts';
 import { addDailyUsed, dailyUsed, dayKey, type ImportCaps } from './caps.ts';
-import { pairTransfers, type TransferCandidate } from './transfers.ts';
+import { hasTransferKeyword, markLeftOut, pairSameAccount, pairTransfers, type SameAccountCandidate, type TransferCandidate } from './transfers.ts';
 import { applyTypeCheck } from './type-rules.ts';
 import type { ChatProvider } from '../llm/providers.ts';
 
@@ -44,6 +44,12 @@ export interface Proposal {
   confidence: number;
   rule_id?: string;
   transfer_row_id?: string;
+  /** Set on both rows of a same-account move. The row is left out (status skipped), see transfers.ts. */
+  internal_pair?: boolean;
+  pair_id?: string;
+  skip_reason?: string;
+  /** Set when the user put a left-out row back (Include anyway). Same-account pairing never touches it again. */
+  kept_by_user?: boolean;
   /** Set when a person must check this row before it is trusted (for example a PDF total with the sign flipped). */
   needs_review?: boolean;
   warnings?: string[];
@@ -294,23 +300,59 @@ export async function categorizeBatch(opts: CategorizeOptions): Promise<Categori
   // Stage 8: flagged transfers and pairs. Suggestions only; the user confirms on Review.
   const all = db
     .prepare(
-      `SELECT id, date, amount_cents, account_id, is_duplicate, status, decided_by, proposal_json FROM import_rows WHERE batch_id = ?`,
+      `SELECT id, source_file, date, amount_cents, account_id, payee_clean, is_duplicate, status, decided_by, proposal_json FROM import_rows WHERE batch_id = ?`,
     )
     .all(batchId);
-  const candidates: TransferCandidate[] = [];
   const proposals = new Map<string, Proposal>();
+  for (const r of all) proposals.set(String(r.id), parseProposal(String(r.proposal_json)));
+
+  // Same account (one household account holds every file): a move between two of the user's own accounts.
+  // Both rows are left out (status skipped). They cannot be a transfer, because a transfer needs two accounts.
+  // Only pending, undecided rows take part. A row the user put back ("kept_by_user") is never paired again.
+  const sameAccount: SameAccountCandidate[] = [];
   all.forEach((r, index) => {
-    const p = parseProposal(String(r.proposal_json));
-    proposals.set(String(r.id), p);
+    const p = proposals.get(String(r.id))!;
+    const eligible =
+      r.status === 'pending' && Number(r.is_duplicate) === 0 && r.decided_by !== 'user' && p.kept_by_user !== true && r.account_id !== null;
+    if (!eligible) return;
     const flagged = p.flags.some((f) => TRANSFER_FLAGS.includes(f));
+    sameAccount.push({
+      index,
+      date: String(r.date),
+      amountCents: Number(r.amount_cents),
+      accountId: String(r.account_id),
+      sourceFile: String(r.source_file),
+      signal: flagged || hasTransferKeyword(String(r.payee_clean)),
+    });
+  });
+  const leftOut = new Set<string>();
+  for (const [a, b] of pairSameAccount(sameAccount)) {
+    const ra = all[a]!;
+    const rb = all[b]!;
+    const pa = proposals.get(String(ra.id))!;
+    const pb = proposals.get(String(rb.id))!;
+    markLeftOut(pa, String(rb.id));
+    markLeftOut(pb, String(ra.id));
+    db.prepare("UPDATE import_rows SET status = 'skipped', proposal_json = ? WHERE id = ? AND status = 'pending'").run(JSON.stringify(pa), String(ra.id));
+    db.prepare("UPDATE import_rows SET status = 'skipped', proposal_json = ? WHERE id = ? AND status = 'pending'").run(JSON.stringify(pb), String(rb.id));
+    leftOut.add(String(ra.id));
+    leftOut.add(String(rb.id));
+  }
+
+  // Different accounts: unchanged. Left-out rows are not candidates here.
+  const candidates: TransferCandidate[] = [];
+  all.forEach((r, index) => {
+    const p = proposals.get(String(r.id))!;
+    const flagged = p.flags.some((f) => TRANSFER_FLAGS.includes(f));
+    const gone = leftOut.has(String(r.id));
     candidates.push({
       index,
       date: String(r.date),
       amountCents: Number(r.amount_cents),
       accountId: r.account_id === null ? null : String(r.account_id),
-      flagged: flagged && r.status === 'pending',
-      // Rows the user decided are not paired or changed here.
-      duplicate: Number(r.is_duplicate) === 1 || r.decided_by === 'user',
+      flagged: flagged && r.status === 'pending' && !gone,
+      // Rows the user decided, and rows left out above, are not paired or changed here.
+      duplicate: Number(r.is_duplicate) === 1 || r.decided_by === 'user' || gone,
     });
   });
   for (const r of all) {
@@ -335,7 +377,7 @@ export async function categorizeBatch(opts: CategorizeOptions): Promise<Categori
   // Type and sign check after pairing (item 4). A paired card payment is a transfer. An unpaired one needs review.
   for (const r of all) {
     const p = proposals.get(String(r.id));
-    if (!p || Number(r.is_duplicate) === 1 || r.status !== 'pending' || r.decided_by === 'user') continue;
+    if (!p || Number(r.is_duplicate) === 1 || r.status !== 'pending' || r.decided_by === 'user' || leftOut.has(String(r.id))) continue;
     const checked = applyTypeCheck(p, Number(r.amount_cents), p.transfer_row_id !== undefined);
     const decidedBy = checked.needs_review === true ? 'none' : String(r.decided_by);
     db.prepare("UPDATE import_rows SET proposal_json = ?, decided_by = ? WHERE id = ? AND decided_by <> 'user'").run(

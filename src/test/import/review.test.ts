@@ -1,7 +1,29 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import type { ImportRow } from '$lib/api/import-client';
-import { countRows, decidedLabel, flagsOf, isReady, needsLook, readyIds, rowsForFilter, pendingCount } from '$lib/components/import/review';
+import {
+  countRows,
+  decidedLabel,
+  flagsOf,
+  isLeftOut,
+  isReady,
+  leftOutReason,
+  leftOutRows,
+  needsLook,
+  pendingCount,
+  readyIds,
+  rowsForFilter,
+} from '$lib/components/import/review';
+
+/** A row the server left out as one leg of a move between own accounts. */
+function leftOutRow(id: string, over: Partial<ImportRow> = {}): ImportRow {
+  return row(id, {
+    status: 'skipped',
+    decided_by: 'none',
+    proposal: { type: 'transfer', category_id: null, tags: [], flags: [], confidence: 0, internal_pair: true, pair_id: 'other', skip_reason: 'Moved between your own accounts. Left out so it is not counted twice.' },
+    ...over,
+  });
+}
 
 function row(id: string, over: Partial<ImportRow> = {}): ImportRow {
   return {
@@ -61,7 +83,22 @@ describe('countRows', () => {
       row('e', { status: 'approved' }),
       row('f', { status: 'skipped' }),
     ];
-    expect(countRows(rows)).toEqual({ ready: 2, needsLook: 1, alreadyIn: 1, transfers: 1, pending: 3, approved: 1, skipped: 1 });
+    expect(countRows(rows)).toEqual({ ready: 2, needsLook: 1, alreadyIn: 1, transfers: 1, leftOut: 0, pending: 3, approved: 1, skipped: 1 });
+  });
+
+  it('counts left-out legs apart: not in transfers, not in skipped, not in pending', () => {
+    const rows = [row('a'), leftOutRow('l1'), leftOutRow('l2'), row('l3', { status: 'skipped' })];
+    const c = countRows(rows);
+    expect(c.leftOut).toBe(2);
+    expect(c.transfers).toBe(0);
+    expect(c.skipped).toBe(1); // only the user's own skip, not the two left-out legs
+    expect(c.pending).toBe(1);
+  });
+
+  it('a left-out leg that is also a duplicate counts as already in budget only', () => {
+    const c = countRows([leftOutRow('d', { is_duplicate: true })]);
+    expect(c.alreadyIn).toBe(1);
+    expect(c.leftOut).toBe(0);
   });
 
   it('a card payment flag counts as a transfer', () => {
@@ -94,6 +131,35 @@ describe('rowsForFilter', () => {
     for (const f of ['needs', 'all', 'flagged'] as const) {
       expect(rowsForFilter(rows, f).some((r) => r.id === 'dupe')).toBe(false);
     }
+  });
+
+  it('left-out legs never appear in any filter (they have their own section)', () => {
+    const withLeft = [...rows, leftOutRow('left')];
+    for (const f of ['needs', 'all', 'flagged'] as const) {
+      expect(rowsForFilter(withLeft, f).some((r) => r.id === 'left')).toBe(false);
+    }
+    expect(rowsForFilter(withLeft, 'all').map((r) => r.id)).toEqual(['ready', 'look', 'flag']);
+  });
+});
+
+describe('left-out rows', () => {
+  it('isLeftOut needs skipped status, the internal_pair flag, and no duplicate flag', () => {
+    expect(isLeftOut(leftOutRow('a'))).toBe(true);
+    expect(isLeftOut(leftOutRow('b', { status: 'pending' }))).toBe(false);
+    expect(isLeftOut(row('c', { status: 'skipped' }))).toBe(false);
+    expect(isLeftOut(leftOutRow('d', { is_duplicate: true }))).toBe(false);
+  });
+
+  it('leftOutRows returns only the left-out legs, in order', () => {
+    const rows = [row('a'), leftOutRow('b'), row('c', { status: 'skipped' }), leftOutRow('d')];
+    expect(leftOutRows(rows).map((r) => r.id)).toEqual(['b', 'd']);
+    expect(leftOutRows([row('x')])).toEqual([]);
+  });
+
+  it('leftOutReason returns the server reason, or null when there is none', () => {
+    expect(leftOutReason(leftOutRow('a'))).toBe('Moved between your own accounts. Left out so it is not counted twice.');
+    expect(leftOutReason(leftOutRow('b', { proposal: { type: 'transfer', category_id: null, tags: [], flags: [], confidence: 0, skip_reason: '  ' } }))).toBeNull();
+    expect(leftOutReason(row('c'))).toBeNull();
   });
 });
 
