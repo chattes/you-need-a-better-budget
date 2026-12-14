@@ -1,6 +1,7 @@
 <script lang="ts">
   import AccountsSection from '$lib/components/settings/AccountsSection.svelte';
   import ServerTab from '$lib/components/settings/ServerTab.svelte';
+  import AISection from '$lib/components/settings/AISection.svelte';
   import SampleDataCard from '$lib/components/settings/SampleDataCard.svelte';
   import CategoriesGroupsTab from '$lib/components/settings/CategoriesGroupsTab.svelte';
   import ImportExportTab from '$lib/components/settings/ImportExportTab.svelte';
@@ -11,6 +12,7 @@
 
   type TabKey =
     | 'server'
+    | 'ai'
     | 'accounts'
     | 'categories'
     | 'rules'
@@ -20,6 +22,7 @@
     | 'danger';
   const TABS: Array<{ key: TabKey; label: string }> = [
     { key: 'server', label: 'Server' },
+    { key: 'ai', label: 'AI' },
     { key: 'accounts', label: 'Accounts' },
     { key: 'categories', label: 'Categories & groups' },
     { key: 'rules', label: 'Rules & tags' },
@@ -51,6 +54,8 @@
   {#if tab === 'server'}
     <ServerTab />
     <SampleDataCard />
+  {:else if tab === 'ai'}
+    <AISection />
   {:else if tab === 'accounts'}
     <AccountsSection />
   {:else if tab === 'rules'}

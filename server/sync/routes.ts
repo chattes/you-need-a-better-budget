@@ -181,7 +181,8 @@ export function syncRoutes(db: DatabaseSync): Hono {
       );
     }
 
-    // One transaction per batch: every change in the batch is applied, or none are.
+    // One transaction per batch. An invalid change gets its own 'invalid' result and is not written;
+    // the other changes in the batch are committed together. Only a thrown error rolls back the whole batch.
     const results: PushResult[] = [];
     db.exec('BEGIN IMMEDIATE');
     try {

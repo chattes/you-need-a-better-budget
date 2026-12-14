@@ -110,6 +110,23 @@ UPDATE sync_meta SET value = (SELECT COALESCE(MAX(rev), 0) FROM rev_backfill) WH
 DROP TABLE rev_backfill;
 `,
   },
+  {
+    version: 3,
+    name: 'phase b: llm_config (AI provider settings and encrypted key)',
+    sql: `
+CREATE TABLE llm_config (
+  id             INTEGER PRIMARY KEY CHECK (id = 1),
+  provider       TEXT NOT NULL CHECK (provider IN ('anthropic', 'openai_compatible')),
+  base_url       TEXT NOT NULL,
+  model          TEXT NOT NULL,
+  key_last4      TEXT NOT NULL,
+  key_iv         BLOB NOT NULL,
+  key_tag        BLOB NOT NULL,
+  key_ciphertext BLOB NOT NULL,
+  updated_at     TEXT NOT NULL
+);
+`,
+  },
 ];
 
 export function currentVersion(db: DatabaseSync): number {

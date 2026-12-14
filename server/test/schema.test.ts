@@ -45,21 +45,22 @@ describe('schema after migrate', () => {
     expect(tables).toContain('schema_migrations');
   });
 
-  it('does not create the later-phase tables yet', () => {
+  it('has the llm_config table (migration 3) and does not create the later-phase tables yet', () => {
     const tables = t.db
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
       .all()
       .map((row) => String(row.name));
-    for (const later of ['llm_config', 'chat_threads', 'chat_messages', 'import_batches', 'import_rows', 'summary_cache']) {
+    expect(tables).toContain('llm_config');
+    for (const later of ['chat_threads', 'chat_messages', 'import_batches', 'import_rows', 'summary_cache']) {
       expect(tables).not.toContain(later);
     }
   });
 
-  it('records version 2 and is safe to run twice', () => {
-    expect(currentVersion(t.db)).toBe(2);
-    expect(migrate(t.db)).toBe(2);
+  it('records version 3 and is safe to run twice', () => {
+    expect(currentVersion(t.db)).toBe(3);
+    expect(migrate(t.db)).toBe(3);
     const count = t.db.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get();
-    expect(Number(count?.n)).toBe(2);
+    expect(Number(count?.n)).toBe(3);
   });
 
   it('each entity table has exact columns: id (pk), data, updated_at, deleted_at (nullable), rev (migration 2)', () => {

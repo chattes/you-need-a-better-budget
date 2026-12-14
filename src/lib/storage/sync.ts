@@ -105,12 +105,21 @@ export async function getLastRev(): Promise<number> {
   return Number.isSafeInteger(n) && n >= 0 ? n : 0;
 }
 
-/** Applies one server change to IndexedDB. Never queues an outbox entry. */
+/** Keys (`entity:id`) of the outbox entries that were not sent yet. */
+function unsyncedKeys(outbox: OutboxEntry[]): Set<string> {
+  return new Set(outbox.map((entry) => `${entry.entity}:${String(entry.payload.id)}`));
+}
+
+/**
+ * Applies one server change to IndexedDB with plain last-write-wins (isNewer; tie keeps local).
+ * Never queues an outbox entry. A conflict is reported only when the remote row overwrites a
+ * local change that was not sent yet (its key is in `unsynced`).
+ */
 type ConflictListener = (c: SyncResult['conflicts'][number]) => void;
 
 async function mergeChange(
   change: Change,
-  lastSynced: string,
+  unsynced: Set<string>,
   result: SyncResult,
   onConflict?: ConflictListener
 ): Promise<void> {
@@ -121,20 +130,14 @@ async function mergeChange(
 
   const repo = new IdbRepository<Row>(entityName);
   const local = await repo.getRaw(row.id);
-  if (local?.deleted_at && !row.deleted_at && String(row.updated_at) > lastSynced) {
-    // Local delete vs newer remote update: remote wins, and tell the user.
-    await repo.applyRemote({ ...row, deleted_at: null });
+  if (local && !isNewer(row, local)) return; // local is newer or equal: keep it
+
+  await repo.applyRemote(row);
+  result.pulled++;
+  if (local && unsynced.has(`${entityName}:${row.id}`)) {
     const conflict = { entity: entityName, id: row.id, kept: 'remote' as const };
     result.conflicts.push(conflict);
     onConflict?.(conflict);
-    return;
-  }
-  if (!local || isNewer(row, local)) {
-    await repo.applyRemote(row);
-    result.pulled++;
-  } else if (row.deleted_at && !local.deleted_at) {
-    await repo.applyRemote(row);
-    result.pulled++;
   }
 }
 
@@ -182,10 +185,11 @@ export async function syncNow(
   const result: SyncResult = { outcome: 'synced', pulled: 0, pushed: 0, conflicts: [], dropped: [] };
   if (await isSampleActive()) return { ...result, outcome: 'sample' };
 
-  const lastSynced = (await getSetting(LAST_SYNC_KEY)) ?? EPOCH;
   try {
     // Pull every page after the stored rev. The rev only moves once all pages are merged.
     // The first page's server_rev is the new mark: rows written during the pull come back next time.
+    // Outbox keys are read before the pull, so a conflict means a local change that was not sent yet.
+    const unsynced = unsyncedKeys(await getOutbox());
     const sinceRev = await getLastRev();
     let cursor: string | null = null;
     let nextRev: number | null = null;
@@ -193,7 +197,7 @@ export async function syncNow(
       const page: PullPage = await client.pull(sinceRev, cursor);
       nextRev ??= page.server_rev;
       for (const change of page.changes) {
-        await mergeChange(change, lastSynced, result, onConflict);
+        await mergeChange(change, unsynced, result, onConflict);
       }
       cursor = page.next_cursor;
     } while (cursor);

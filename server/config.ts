@@ -1,3 +1,5 @@
+import { APP_SECRET_MIN_LENGTH } from './llm/crypto.ts';
+
 export interface ServerConfig {
   host: string;
   port: number;
@@ -5,6 +7,8 @@ export interface ServerConfig {
   authRequired: boolean;
   /** True when HOST is not a loopback address, so other machines can reach the server. */
   exposedToNetwork: boolean;
+  /** APP_SECRET, when set. Seeds the key-encryption key for the AI key (plan 7). */
+  appSecret?: string;
 }
 
 export const LOGIN_NOT_BUILT_MESSAGE = 'Login is not built yet. See docs/plan-sqlite-ai.md section 14.';
@@ -27,12 +31,19 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     throw new Error('AUTH_REQUIRED must be true or false.');
   }
 
+  // Set but short is an error, not a silent fallback. The value is never echoed.
+  const appSecret = env.APP_SECRET;
+  if (appSecret !== undefined && appSecret.length < APP_SECRET_MIN_LENGTH) {
+    throw new Error(`APP_SECRET must be at least ${APP_SECRET_MIN_LENGTH} characters.`);
+  }
+
   return {
     host,
     port,
     dataDir,
     authRequired: authText === 'true',
     exposedToNetwork: !LOOPBACK_HOSTS.has(host),
+    appSecret,
   };
 }
 

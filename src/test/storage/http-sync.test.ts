@@ -248,7 +248,7 @@ describe('HttpSyncClient with a fake fetch', () => {
     if (!sent) throw new Error('nothing was pushed');
     expect(await getOutbox()).toHaveLength(0);
 
-    // The server echoes exactly what was sent, with rev 5, on the next pull.
+    // The server echoes exactly what was sent, with rev 8, on the next pull.
     const echo = { ...sent, rev: 8 };
     const onConflict = vi.fn();
     const result = await syncNow(

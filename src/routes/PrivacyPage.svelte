@@ -30,6 +30,13 @@
       or sees the server unless you let them reach it.
     </p>
 
+    <h2>AI features</h2>
+    <p>
+      AI features are optional and stay off until you add your own key in Settings &gt; AI. When you use them,
+      only the text each feature needs is sent to the AI company you picked. Your key is saved on your server,
+      scrambled, and you can delete it at any time.
+    </p>
+
     <h2>Hosting</h2>
     <p>
       If you use a hosting provider for the site files, that provider may keep standard server logs,
