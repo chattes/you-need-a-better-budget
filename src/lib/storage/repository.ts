@@ -17,6 +17,8 @@ export interface OutboxEntry {
   payload: any;
   created_at: string;
   retries: number;
+  /** Plain reason from the server's last refusal (status 'invalid'). Set on every refused try. */
+  last_error?: string;
   synced: boolean;
 }
 

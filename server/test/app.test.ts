@@ -14,14 +14,14 @@ describe('health, state and login guard', () => {
     t.close();
   });
 
-  it('GET /api/health reports ok and schema version 4', async () => {
+  it('GET /api/health reports ok and schema version 5', async () => {
     const body = (await (await makeApp(t.db, DIST).request('/api/health')).json()) as {
       ok: boolean;
       schema_version: number;
       server_time: string;
     };
     expect(body.ok).toBe(true);
-    expect(body.schema_version).toBe(4);
+    expect(body.schema_version).toBe(5);
     expect(Number.isNaN(Date.parse(body.server_time))).toBe(false);
   });
 

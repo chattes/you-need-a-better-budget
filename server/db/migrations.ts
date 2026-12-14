@@ -165,6 +165,29 @@ CREATE INDEX import_rows_batch ON import_rows(batch_id, row_no);
 CREATE INDEX import_rows_dedupe ON import_rows(dedupe_key);
 `,
   },
+  {
+    version: 5,
+    name: 'phase d: chat threads and messages',
+    sql: `
+CREATE TABLE chat_threads (
+  id         TEXT PRIMARY KEY,
+  title      TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT NULL
+);
+
+CREATE TABLE chat_messages (
+  id         TEXT PRIMARY KEY,
+  thread_id  TEXT NOT NULL REFERENCES chat_threads(id) ON DELETE CASCADE,
+  role       TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'tool')),
+  content    TEXT NOT NULL,
+  tool_json  TEXT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX chat_messages_thread ON chat_messages(thread_id, created_at);
+`,
+  },
 ];
 
 export function currentVersion(db: DatabaseSync): number {

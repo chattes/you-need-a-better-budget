@@ -170,11 +170,12 @@
   <aside class="privacy">
     <p class="privacy-title"><strong>Your AI key</strong></p>
     <p>
-      Right now the only AI feature is Test connection. It sends one short test message to the AI company you
-      picked, and only when you press the button.
+      Test connection sends one short test message to the AI company you picked, and only when you press the button.
     </p>
     <p>
-      When AI features are added to chat, import and the summary, they will send only the text each needs.
+      Chat sends your question, and small pieces of your budget numbers and payee names, to that AI company. It sends
+      them only for the question you asked. Statement import sends payee names. For PDF statements it sends the text
+      of each page.
     </p>
     <p>
       Your key is saved on this computer, in your budget server's database, scrambled (encrypted). Set APP_SECRET

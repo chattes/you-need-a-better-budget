@@ -47,19 +47,23 @@ export function countDrop(result: ParseResult, reason: string, n = 1): void {
   result.dropped[reason] = (result.dropped[reason] ?? 0) + n;
 }
 
-const DROP_TEXT: Record<string, string> = {
-  no_date: 'rows with no readable date',
-  no_amount: 'rows with no readable amount',
-  unreadable: 'unreadable lines',
-  ai_reply_invalid: 'rows from an unreadable AI reply',
-  pdf_no_text: 'pages with no text',
+/** Words for each skip reason: [one, many]. Plain words, so "1 row" and "2 rows" read right. */
+const DROP_TEXT: Record<string, [string, string]> = {
+  no_date: ['row with no readable date', 'rows with no readable date'],
+  no_amount: ['row with no readable amount', 'rows with no readable amount'],
+  unreadable: ['unreadable line', 'unreadable lines'],
+  ai_reply_invalid: ['row from an unreadable AI reply', 'rows from an unreadable AI reply'],
+  pdf_no_text: ['page with no text', 'pages with no text'],
 };
 
 /** Adds one warning line that says how many rows were skipped, by reason. Called by each parser. */
 export function withDropNote(result: ParseResult): ParseResult {
   const parts = Object.entries(result.dropped)
     .filter(([, n]) => n > 0)
-    .map(([reason, n]) => `${n} ${DROP_TEXT[reason] ?? reason}`);
+    .map(([reason, n]) => {
+      const words = DROP_TEXT[reason];
+      return words ? `${n} ${n === 1 ? words[0] : words[1]}` : `${n} ${reason}`;
+    });
   if (parts.length > 0) result.warnings.push(`Skipped: ${parts.join(', ')}.`);
   return result;
 }

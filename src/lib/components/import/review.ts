@@ -123,3 +123,51 @@ export function decidedLabel(row: ImportRow): DecidedLabel {
   const d = row.decided_by;
   return d === 'rule' || d === 'ai' || d === 'user' ? d : 'none';
 }
+
+/**
+ * The numbers on the review cards. Every row that is not a duplicate and not a left-out leg lands in exactly one of
+ * newRows, needLook or skipped. Duplicates and left-out legs have their own cards.
+ *  - newRows: will be added to the budget: approved, or sorted and waiting for "Approve all".
+ *  - needLook: still pending and not sorted well enough to approve in bulk.
+ *  - skipped: the user (or a skip) left them out.
+ *  - alreadyIn: already in the budget from an earlier import. Never added again.
+ *  - leftOut: legs of a move between the user's own accounts. Not counted as spending.
+ *  - transfers: rows in newRows that are transfers or card payments. Shown only when above 0.
+ */
+export interface SummaryCounts {
+  newRows: number;
+  needLook: number;
+  skipped: number;
+  alreadyIn: number;
+  leftOut: number;
+  transfers: number;
+}
+
+export function summaryCounts(rows: readonly ImportRow[]): SummaryCounts {
+  const c: SummaryCounts = { newRows: 0, needLook: 0, skipped: 0, alreadyIn: 0, leftOut: 0, transfers: 0 };
+  for (const row of rows) {
+    if (isDuplicate(row)) {
+      c.alreadyIn++;
+    } else if (isLeftOut(row)) {
+      c.leftOut++;
+    } else if (row.status === 'approved' || (row.status === 'pending' && isReady(row))) {
+      c.newRows++;
+      if (isTransfer(row)) c.transfers++;
+    } else if (row.status === 'pending') {
+      c.needLook++;
+    } else if (row.status === 'skipped') {
+      c.skipped++;
+    }
+  }
+  return c;
+}
+
+/** Latest date (YYYY-MM-DD) among approved, non-duplicate rows. Null when none is approved. */
+export function newestApprovedDate(rows: readonly ImportRow[]): string | null {
+  let newest: string | null = null;
+  for (const row of rows) {
+    if (isDuplicate(row) || row.status !== 'approved') continue;
+    if (newest === null || row.date > newest) newest = row.date;
+  }
+  return newest;
+}

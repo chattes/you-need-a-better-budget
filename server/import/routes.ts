@@ -73,13 +73,16 @@ function parseIntParam(text: string | undefined, fallback: number, min: number, 
 interface BatchRow {
   id: string;
   status: string;
+  default_account_id: string | null;
   row_count: number;
   ai_input_tokens: number;
   ai_output_tokens: number;
 }
 
 function findBatch(db: DatabaseSync, id: string): BatchRow | undefined {
-  return db.prepare('SELECT id, status, row_count, ai_input_tokens, ai_output_tokens FROM import_batches WHERE id = ?').get(id) as
+  return db
+    .prepare('SELECT id, status, default_account_id, row_count, ai_input_tokens, ai_output_tokens FROM import_batches WHERE id = ?')
+    .get(id) as
     | BatchRow
     | undefined;
 }
@@ -148,9 +151,9 @@ export function importRoutes(deps: ImportDeps): Hono {
       const defaultRaw = typeof body.default_account_id === 'string' ? body.default_account_id : '';
       let defaultAccountId: string | null = null;
       if (defaultRaw) {
-        if (!uuid.safeParse(defaultRaw).success) return fail(c, 400, 'invalid_input', 'default_account_id must be an id.');
+        if (!uuid.safeParse(defaultRaw).success) return fail(c, 400, 'invalid_input', 'The chosen account id is not valid.');
         const exists = db.prepare('SELECT 1 FROM accounts WHERE id = ? AND deleted_at IS NULL').get(defaultRaw);
-        if (!exists) return fail(c, 400, 'invalid_input', 'default_account_id is not an account.');
+        if (!exists) return fail(c, 400, 'invalid_input', 'That account was not found. Pick another account.');
         defaultAccountId = defaultRaw;
       }
 
@@ -192,6 +195,8 @@ export function importRoutes(deps: ImportDeps): Hono {
     return c.json({
       id: batch.id,
       status: batch.status,
+      /** The account chosen for this import (null = let the file decide). The page restores it on Continue. */
+      default_account_id: batch.default_account_id ?? null,
       row_count: Number(batch.row_count),
       duplicate_count: Number(dupes?.n ?? 0),
       ai: {
@@ -302,7 +307,7 @@ export function importRoutes(deps: ImportDeps): Hono {
         return fail(c, 409, 'conflict', 'Duplicates cannot be approved.');
       }
       if (p.category_id && !liveCategoryIds(db).has(p.category_id)) {
-        return fail(c, 400, 'invalid_input', 'category_id is not a category.');
+        return fail(c, 400, 'invalid_input', 'That category was not found. Pick another category.');
       }
 
       const proposal = JSON.parse(String(row.proposal_json)) as Proposal;
@@ -352,7 +357,7 @@ export function importRoutes(deps: ImportDeps): Hono {
       }
       if (batch.status === 'categorizing') return fail(c, 409, 'conflict', SORTING_STILL_RUNNING);
       const body = ApproveBody.safeParse(json);
-      if (!body.success) return fail(c, 400, 'invalid_input', 'Send {"all_pending": true} or {"row_ids": [...]}.');
+      if (!body.success) return fail(c, 400, 'invalid_input', 'Send all pending rows, or a list of row ids to approve.');
 
       let approved = 0;
       if ('all_pending' in body.data) {

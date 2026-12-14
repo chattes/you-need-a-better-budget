@@ -38,6 +38,8 @@ export type BatchStatus = 'parsed' | 'categorizing' | 'ready' | 'committed' | 'c
 export interface BatchInfo {
   id: string;
   status: BatchStatus;
+  /** The account chosen when the batch was made. Null = the file decided. */
+  default_account_id: string | null;
   row_count: number;
   duplicate_count: number;
   ai: { input_tokens: number; output_tokens: number; cap_tokens: number; cap_reached: boolean };

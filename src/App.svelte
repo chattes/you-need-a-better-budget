@@ -52,6 +52,8 @@
     '/goals': GoalsPage,
     '/accounts/:id': AccountRegisterPage,
     '/subscriptions': SubscriptionsPage,
+    // Lazy-loaded: the chat needs no code until someone opens it.
+    '/chat': wrap({ asyncComponent: () => import('./routes/ChatPage.svelte') }),
     // Lazy-loaded: the import wizard is only needed on this page.
     '/import': wrap({ asyncComponent: () => import('./routes/ImportPage.svelte') }),
     // Lazy-loaded: keeps Chart.js out of the initial bundle.

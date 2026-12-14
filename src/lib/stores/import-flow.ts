@@ -18,7 +18,8 @@ import type {
 import { ApiError, NetworkError } from '$lib/storage/api';
 import { checkFiles } from '$lib/components/import/files';
 import { COPY } from '$lib/components/import/copy';
-import { countRows, pendingCount, readyIds, type ReviewCounts, type ReviewFilter } from '$lib/components/import/review';
+import { countRows, isReady, pendingCount, readyIds, type ReviewCounts, type ReviewFilter } from '$lib/components/import/review';
+import { plainServerMessage } from '$lib/components/import/warnings';
 
 export type Stage = 'idle' | 'uploading' | 'parsed' | 'categorizing' | 'review' | 'committing' | 'done' | 'error';
 
@@ -160,7 +161,7 @@ export function friendlyError(err: unknown): string {
   if (err instanceof NetworkError) return COPY.serverDown;
   if (err instanceof ApiError) {
     if (err.code === 'http_error' || err.code === 'bad_response') return COPY.genericError;
-    return err.message;
+    return plainServerMessage(err.message);
   }
   if (err instanceof Error && err.message) return err.message;
   return COPY.genericError;
@@ -274,6 +275,8 @@ export class ImportFlow {
         resumable: null,
         batchId: r.batchId,
         batchStatus: batch.status,
+        // The account chosen for this import, so Continue does not drop it.
+        defaultAccountId: batch.default_account_id ?? null,
         rowCount: batch.row_count,
         duplicateCount: batch.duplicate_count,
         aiUsed: batch.ai.input_tokens,
@@ -515,15 +518,33 @@ export class ImportFlow {
 
   // ---- Step 5: confirm and commit --------------------------------------------------------
 
-  /** Opens the confirm step, unless rows still need a look. Then it filters to them. */
+  /**
+   * Opens the confirm step. When it cannot open, it says why in plain words, next to the button.
+   * Rows that need a look: filters to them. Sorted rows not approved yet: says to approve them. Nothing approved: says so.
+   */
   openConfirm(): boolean {
-    const pending = pendingCount(this.state.rows);
-    if (pending > 0) {
-      this.set({ commitError: COPY.stillNeedLook(pending), filter: 'needs', shown: ROWS_PAGE, confirmOpen: false });
+    const rows = this.state.rows;
+    const needLook = rows.filter((r) => !r.is_duplicate && r.status === 'pending' && !isReady(r)).length;
+    if (needLook > 0) {
+      this.set({ commitError: COPY.stillNeedLook(needLook), filter: 'needs', shown: ROWS_PAGE, confirmOpen: false });
+      return false;
+    }
+    const readyPending = rows.filter((r) => !r.is_duplicate && r.status === 'pending' && isReady(r)).length;
+    if (readyPending > 0) {
+      this.set({ commitError: COPY.approveReadyFirst(readyPending), confirmOpen: false });
+      return false;
+    }
+    if (countRows(rows).approved === 0) {
+      this.set({ commitError: COPY.approveFirst, confirmOpen: false });
       return false;
     }
     this.set({ confirmOpen: true, commitError: null });
     return true;
+  }
+
+  /** "Remember this" on a changed row. Its own PATCH, so the choice is kept even if the category was saved earlier. */
+  async setRemember(rowId: string, remember: boolean): Promise<boolean> {
+    return this.patchRow(rowId, { remember });
   }
 
   closeConfirm(): void {

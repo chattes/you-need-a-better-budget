@@ -73,6 +73,9 @@ function columnsOf(names: string[]): Columns {
 
 type DateOrder = 'MDY' | 'DMY';
 
+/** Slash, dot or dash date with day and month in the first two parts. Anchored, so ISO dates do not match. */
+const AMBIGUOUS_DATE = /^\d{1,2}[-/.]\d{1,2}[-/.](\d{2}|\d{4})$/;
+
 /** Reads a slash date with the given order. Returns YYYY-MM-DD or null. */
 function parseDate(text: string, order: DateOrder): string | null {
   const t = text.trim();
@@ -157,7 +160,8 @@ function parseCsvInner(text: string, options: CsvOptions): ParseResult {
 
   const dateCells = body.map((r) => (cols.date >= 0 ? (r[cols.date] ?? '') : ''));
   const { order, guessed, mixed } = detectDateOrder(dateCells);
-  if (guessed && dateCells.some((c) => /\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}/.test(c))) {
+  // Only day-month forms with a slash, dot or dash can be ambiguous. ISO dates (2026-03-04) never are.
+  if (guessed && dateCells.some((c) => AMBIGUOUS_DATE.test(c.trim()))) {
     result.warnings.push('Slash dates were read as MM/DD/YYYY (a guess: no day above 12 was found). Check the dates.');
   }
   if (mixed) result.warnings.push('Dates use both day-first and month-first forms. Rows that do not fit MM/DD/YYYY were dropped.');

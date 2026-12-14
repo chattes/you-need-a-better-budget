@@ -16,12 +16,12 @@ export const COPY = {
   fileTypes: 'CSV, OFX, QFX or PDF. Up to 20 files.',
   removeFile: 'Remove',
   accountLabel: 'Which account is this for?',
-  accountNone: 'Let the file decide',
+  accountNone: 'Use the account named in the file',
   accountNew: 'Create a new account',
   newAccountName: 'Account name',
   newAccountType: 'Account type',
   readStatements: 'Read my statements',
-  aiOffBanner: 'AI is off. Rules and matching still work. Add an AI key in Settings to sort the rest for you.',
+  aiOffBanner: 'AI is off. Your rules still work. Add an AI key in Settings to sort the rest for you.',
   aiOffLink: 'Open AI settings',
   pdfNeedsAi: 'PDF files need an AI key',
   noFiles: 'Add at least one file first.',
@@ -37,7 +37,7 @@ export const COPY = {
   rowsFound: 'rows found',
   period: 'Period',
   goesTo: 'Goes to',
-  noAccountMatch: 'No account matched. Your default account is used.',
+  noAccountMatch: 'Your default account, since no account name matched',
   skippedFile: 'Skipped',
   noPeriod: 'No dates found',
   duplicatesInFile: 'already in your budget',
@@ -57,10 +57,12 @@ export const COPY = {
 
   // Step 4
   stepReviewTitle: 'Review and approve',
-  summaryNew: 'new',
-  summaryAlready: 'already in your budget',
-  summaryLook: 'need a look',
-  summaryTransfers: 'transfers',
+  summaryNew: 'New',
+  summaryAlready: 'Already in your budget',
+  summaryLook: 'Need a look',
+  summaryLeftOut: 'Left out',
+  summarySkipped: 'Skipped',
+  summaryTransfers: 'Transfers',
   leftOutLine: (n: number) =>
     n === 1
       ? '1 move between your own accounts was left out so it is not counted twice.'
@@ -70,7 +72,9 @@ export const COPY = {
   leftOutReason: 'Moved between your own accounts. Left out so it is not counted twice.',
   leftOutInclude: 'Include anyway',
   approveAll: (n: number) => `Approve all ${n} sorted items`,
-  approveNone: 'Nothing is ready to approve yet.',
+  approveNone: 'No rows are ready yet.',
+  approveReadyFirst: (n: number) => `${n} sorted ${n === 1 ? 'item is' : 'items are'} not approved yet. Approve ${n === 1 ? 'it' : 'them'} first.`,
+  approveFirst: 'No rows are approved yet. Approve at least one row first.',
   filterLook: 'Needs a look',
   filterAll: 'All',
   filterFlagged: 'Flagged',
@@ -84,6 +88,8 @@ export const COPY = {
   noCategory: 'No category',
   rowApprove: 'Approve',
   rowSkip: 'Skip',
+  rowApproved: 'Approved',
+  rowSkipped: 'Skipped',
   rememberThis: 'Remember this',
   rememberHint: 'Next time, sort this payee the same way.',
   decidedRule: 'Rule',
@@ -97,7 +103,7 @@ export const COPY = {
   noRowsFound: 'No rows were found in this file.',
   addingToBudget: 'Adding to your budget...',
   payeeLabel: 'Payee',
-  unsaved: 'Unsaved changes are kept on the server until you finish or start over.',
+  unsaved: 'Your work is saved on the server until you finish or start over.',
 
   flagTransfer: 'Transfer',
   flagTransferTip: 'Money moved between your own accounts. It is not spending.',
@@ -114,16 +120,16 @@ export const COPY = {
   stepConfirmTitle: 'Add to my budget',
   stepConfirmSub: 'These rows will be added to your budget.',
   confirmCount: (n: number, account: string) => `${n} transactions go to ${account}.`,
-  confirmNothingNew: 'Nothing new will be made. Only the rows you approved are added.',
+  confirmNothingNew: 'Only the rows you approved will be added. Nothing else changes.',
   addToBudget: 'Add to my budget',
-  stillNeedLook: (n: number) => `${n} items still need a look.`,
+  stillNeedLook: (n: number) => (n === 1 ? '1 item still needs a look.' : `${n} items still need a look.`),
   showThemNow: 'Show me',
 
   // Step 6
   stepDoneTitle: 'Done',
   doneAdded: 'added',
   doneSkipped: 'skipped',
-  doneRulesLearned: 'rules learned',
+  doneRulesLearned: 'new rules saved',
   doneAccountsMade: 'accounts made',
   seeTransactions: 'See my transactions',
   importMore: 'Import more',
@@ -138,6 +144,8 @@ export const COPY = {
   rowSaveFailed: 'This row did not save. Try again.',
   loadRowsFailed: 'The rows did not load. Try again.',
   commitBlocked: 'Some items still need a look. Fix them first.',
+  pickAccountFirst: 'Pick an account first.',
+  pickCategoryAgain: 'That category was not found. Pick another category.',
 } as const;
 
 export const ACCOUNT_TYPE_LABELS: Record<string, string> = {

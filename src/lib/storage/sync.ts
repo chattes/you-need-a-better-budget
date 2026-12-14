@@ -25,6 +25,7 @@ export const FIRST_PUSH_KEY = 'first_push_queued';
 /** A push is dropped after this many rejected tries (plan section 6). */
 export const MAX_RETRIES = 5;
 const EPOCH = new Date(0).toISOString();
+const DEFAULT_REASON = 'The server rejected this change.';
 
 const SYNCABLE: EntityName[] = [
   'accounts',
@@ -75,16 +76,29 @@ const defaultClient: SyncClient = new HttpSyncClient();
 /** 'synced' = ran. 'offline' = server not reachable. 'sample' = sample data is loaded, nothing sent. */
 export type SyncOutcome = 'synced' | 'offline' | 'sample';
 
+/** One change the server refused (status 'invalid') in this run. It stays in the outbox and is retried. */
+export interface RejectedChange {
+  entity: string;
+  id: string;
+  reason: string;
+}
+
 export interface SyncResult {
   outcome: SyncOutcome;
   pulled: number;
   pushed: number;
   conflicts: Array<{ entity: string; id: string; kept: 'local' | 'remote' }>;
+  /** Changes the server refused in this run (kept for retry, unless dropped below). */
+  rejected: RejectedChange[];
   /** Changes the server rejected too many times. They are removed from the outbox. */
-  dropped: Array<{ entity: string; id: string; reason: string }>;
+  dropped: RejectedChange[];
 }
 
 type Row = { id: string; updated_at: string; deleted_at?: string | null; [key: string]: unknown };
+
+function emptyResult(outcome: SyncOutcome = 'synced'): SyncResult {
+  return { outcome, pulled: 0, pushed: 0, conflicts: [], rejected: [], dropped: [] };
+}
 
 function isNewer(remote: Row, local: Row | null): boolean {
   if (!local) return true;
@@ -174,6 +188,47 @@ async function queueFirstPush(): Promise<void> {
 }
 
 /**
+ * Sends the outbox in order and records each answer. Applied or skipped entries leave the outbox.
+ * An invalid entry stays (with its reason) until MAX_RETRIES, then it is dropped and reported.
+ */
+async function pushOutbox(client: SyncClient, result: SyncResult): Promise<void> {
+  const outbox = await getOutbox();
+  if (outbox.length === 0) return;
+
+  const changes: Change[] = outbox.map((entry) => ({
+    entity: entry.entity,
+    id: String(entry.payload.id),
+    operation: entry.operation,
+    data: entry.payload,
+    updated_at: String(entry.payload.updated_at)
+  }));
+  const page = await client.push(getDeviceId(), changes);
+
+  const done: string[] = [];
+  const retry: Array<{ id: string; reason: string }> = [];
+  for (const [index, entry] of outbox.entries()) {
+    const outcome = page.results[index];
+    if (!outcome) continue;
+    if (outcome.status === 'applied' || outcome.status === 'skipped') {
+      done.push(entry.id);
+      result.pushed++;
+      continue;
+    }
+    const reason = outcome.reason ?? DEFAULT_REASON;
+    const rejected: RejectedChange = { entity: entry.entity, id: String(entry.payload.id), reason };
+    result.rejected.push(rejected);
+    if (entry.retries + 1 >= MAX_RETRIES) {
+      done.push(entry.id);
+      result.dropped.push(rejected);
+    } else {
+      retry.push({ id: entry.id, reason });
+    }
+  }
+  await incrementOutboxRetries(retry);
+  await markOutboxSynced(done);
+}
+
+/**
  * One sync pass: pull and merge, then push the outbox.
  * Never throws for "no server" or "sample data": it returns an outcome instead.
  * Other server errors (ApiError) are thrown so the caller can show the message.
@@ -182,8 +237,8 @@ export async function syncNow(
   onConflict?: ConflictListener,
   client: SyncClient = defaultClient
 ): Promise<SyncResult> {
-  const result: SyncResult = { outcome: 'synced', pulled: 0, pushed: 0, conflicts: [], dropped: [] };
-  if (await isSampleActive()) return { ...result, outcome: 'sample' };
+  const result = emptyResult();
+  if (await isSampleActive()) return emptyResult('sample');
 
   try {
     // Pull every page after the stored rev. The rev only moves once all pages are merged.
@@ -205,42 +260,39 @@ export async function syncNow(
     await setSetting(LAST_SYNC_KEY, new Date().toISOString());
 
     await queueFirstPush();
-
-    // Push the outbox in order. Only applied or skipped entries leave the outbox.
-    const outbox = await getOutbox();
-    if (outbox.length > 0) {
-      const changes: Change[] = outbox.map((entry) => ({
-        entity: entry.entity,
-        id: String(entry.payload.id),
-        operation: entry.operation,
-        data: entry.payload,
-        updated_at: String(entry.payload.updated_at)
-      }));
-      const page = await client.push(getDeviceId(), changes);
-
-      const done: string[] = [];
-      for (const [index, entry] of outbox.entries()) {
-        const outcome = page.results[index];
-        if (!outcome) continue;
-        if (outcome.status === 'applied' || outcome.status === 'skipped') {
-          done.push(entry.id);
-          result.pushed++;
-        } else if (entry.retries + 1 >= MAX_RETRIES) {
-          done.push(entry.id);
-          result.dropped.push({
-            entity: entry.entity,
-            id: String(entry.payload.id),
-            reason: outcome.reason ?? 'The server rejected this change.'
-          });
-        } else {
-          await incrementOutboxRetries([entry.id]);
-        }
-      }
-      await markOutboxSynced(done);
-    }
+    await pushOutbox(client, result);
   } catch (err) {
-    if (err instanceof NetworkError) return { ...result, outcome: 'offline' };
+    if (err instanceof NetworkError) return emptyResult('offline');
     throw err;
   }
   return result;
+}
+
+/**
+ * Push only, no pull. Safe offline: returns outcome 'offline' instead of throwing.
+ * Use it before an action that needs the server to know a row already (for example an import
+ * that uses an account the user just added). Sample data: nothing is sent.
+ */
+export async function flushOutbox(client: SyncClient = defaultClient): Promise<SyncResult> {
+  if (await isSampleActive()) return emptyResult('sample');
+  const result = emptyResult();
+  try {
+    await pushOutbox(client, result);
+  } catch (err) {
+    if (err instanceof NetworkError) return emptyResult('offline');
+    throw err;
+  }
+  return result;
+}
+
+/** Changes the server refused at least once and that are still waiting to be retried. For the Server tab. */
+export async function getRejectedChanges(): Promise<Array<RejectedChange & { retries: number }>> {
+  return (await getOutbox())
+    .filter((entry) => entry.retries > 0)
+    .map((entry) => ({
+      entity: entry.entity,
+      id: String(entry.payload.id),
+      reason: entry.last_error ?? DEFAULT_REASON,
+      retries: entry.retries
+    }));
 }

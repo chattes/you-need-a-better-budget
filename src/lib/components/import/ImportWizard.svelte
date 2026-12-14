@@ -1,7 +1,8 @@
 <script lang="ts">
   import { importStore } from '$lib/stores/import.svelte';
   import { accountsStore } from '$lib/stores/accounts.svelte';
-  import { countRows } from './review';
+  import { budgetStore } from '$lib/stores/budget.svelte';
+  import { countRows, newestApprovedDate } from './review';
   import { COPY, ACCOUNT_TYPE_LABELS } from './copy';
   import { friendlyWarnings } from './warnings';
   import { formatSize, isPdf } from './files';
@@ -62,6 +63,12 @@
 
   function fileSkipReason(warnings: string[], rows: number): string {
     return friendlyWarnings(warnings)[0] ?? (rows === 0 ? COPY.noRowsFound : '');
+  }
+
+  /** "See my transactions": open the month of the newest imported row, so the rows show at once. */
+  function openImportedMonth() {
+    const newest = newestApprovedDate(s.rows);
+    if (newest) budgetStore.setMonth(newest.slice(0, 7));
   }
 </script>
 
@@ -233,8 +240,6 @@
 
   {#if s.stage === 'review'}
     {#if s.sortNotice}<p class="notice" role="status">{s.sortNotice}</p>{/if}
-    {#if s.commitError}<p class="error" role="alert">{s.commitError}</p>{/if}
-
     {#if s.confirmOpen}
       <Card>
         <section aria-labelledby="step-confirm">
@@ -250,8 +255,9 @@
       </Card>
     {:else}
       <ReviewTable />
+      {#if s.commitError}<p class="error" role="alert">{s.commitError}</p>{/if}
       <div class="actions footer">
-        <Button onclick={() => flow.openConfirm()} disabled={s.busy || approved === 0}>{COPY.addToBudget}</Button>
+        <Button onclick={() => flow.openConfirm()} disabled={s.busy}>{COPY.addToBudget}</Button>
         <Button variant="ghost" onclick={() => void flow.startOver()} disabled={s.busy}>{COPY.startOver}</Button>
       </div>
       <p class="muted small">{COPY.unsaved}</p>
@@ -274,7 +280,7 @@
         </ul>
         {#if s.syncNotice}<p class="notice">{s.syncNotice}</p>{/if}
         <div class="actions">
-          <a class="btn btn-primary" href="#/transactions">{COPY.seeTransactions}</a>
+          <a class="btn btn-primary" href="#/transactions" onclick={openImportedMonth}>{COPY.seeTransactions}</a>
           <Button variant="secondary" onclick={() => flow.importMore()}>{COPY.importMore}</Button>
         </div>
       </section>

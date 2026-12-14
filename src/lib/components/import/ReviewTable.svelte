@@ -7,6 +7,7 @@
   import {
     countRows,
     decidedLabel,
+    summaryCounts,
     FLAG_ORDER,
     flagsOf,
     isDuplicate,
@@ -32,13 +33,11 @@
 
   const DECIDED_TEXT = { rule: COPY.decidedRule, ai: COPY.decidedAi, user: COPY.decidedUser, none: COPY.decidedNone };
 
-  // Rows the user changed category on in this session. The "Remember this" box shows only for these.
-  let changed = $state<Record<string, boolean>>({});
-  let remember = $state<Record<string, boolean>>({});
   let payeeDrafts = $state<Record<string, string>>({});
   let busyRow = $state<string | null>(null);
 
   const counts = $derived(countRows(s.rows));
+  const summary = $derived(summaryCounts(s.rows));
   const visible = $derived(rowsForFilter(s.rows, s.filter));
   const shownRows = $derived(visible.slice(0, s.shown));
   const duplicates = $derived(s.rows.filter((r) => isDuplicate(r)));
@@ -77,13 +76,21 @@
     if (value === SKIP) {
       await flow.patchRow(row.id, { status: 'skipped' });
     } else {
-      changed = { ...changed, [row.id]: true };
-      await flow.patchRow(row.id, {
-        category_id: value === NONE ? null : value,
-        remember: value !== NONE && remember[row.id] === true,
-      });
+      await flow.patchRow(row.id, { category_id: value === NONE ? null : value });
     }
     busyRow = null;
+  }
+
+  /** "Remember this" is its own save. The server keeps it with the row, so it counts at commit. */
+  async function toggleRemember(row: ImportRow, checked: boolean) {
+    busyRow = row.id;
+    await flow.setRemember(row.id, checked);
+    busyRow = null;
+  }
+
+  /** The box shows for a row the user gave a category to. It is kept on the server, so it survives a reload. */
+  function canRemember(row: ImportRow): boolean {
+    return row.decided_by === 'user' && !!row.proposal?.category_id;
   }
 
   /** Puts a left-out row back in as a normal pending row. The server keeps it that way on the next sort. */
@@ -141,14 +148,18 @@
   <h2 id="review-title">{COPY.stepReviewTitle}</h2>
 
   <div class="cards" role="list" aria-label="Summary">
-    <div class="card" role="listitem"><strong>{counts.ready}</strong> {COPY.summaryNew}</div>
-    <div class="card" role="listitem"><strong>{counts.alreadyIn}</strong> {COPY.summaryAlready}</div>
-    <div class="card" role="listitem"><strong>{counts.needsLook}</strong> {COPY.summaryLook}</div>
-    <div class="card" role="listitem"><strong>{counts.transfers}</strong> {COPY.summaryTransfers}</div>
+    <div class="card" role="listitem"><strong>{summary.newRows}</strong> {COPY.summaryNew}</div>
+    <div class="card" role="listitem"><strong>{summary.alreadyIn}</strong> {COPY.summaryAlready}</div>
+    <div class="card" role="listitem"><strong>{summary.needLook}</strong> {COPY.summaryLook}</div>
+    <div class="card" role="listitem"><strong>{summary.leftOut}</strong> {COPY.summaryLeftOut}</div>
+    <div class="card" role="listitem"><strong>{summary.skipped}</strong> {COPY.summarySkipped}</div>
+    {#if summary.transfers > 0}
+      <div class="card" role="listitem"><strong>{summary.transfers}</strong> {COPY.summaryTransfers}</div>
+    {/if}
   </div>
 
-  {#if counts.leftOut > 0}
-    <p class="left-out-note">{COPY.leftOutLine(counts.leftOut)}</p>
+  {#if summary.leftOut > 0}
+    <p class="left-out-note">{COPY.leftOutLine(summary.leftOut)}</p>
   {/if}
 
   <div class="approve-row">
@@ -222,12 +233,12 @@
               {/if}
               <option value={SKIP}>{COPY.skipThisOne}</option>
             </select>
-            {#if changed[row.id]}
-              <label class="remember">
+            {#if canRemember(row)}
+              <label class="remember" title={COPY.rememberHint}>
                 <input
                   type="checkbox"
-                  checked={remember[row.id] === true}
-                  onchange={(e) => (remember = { ...remember, [row.id]: (e.currentTarget as HTMLInputElement).checked })}
+                  checked={row.proposal?.remember === true}
+                  onchange={(e) => void toggleRemember(row, (e.currentTarget as HTMLInputElement).checked)}
                 />
                 {COPY.rememberThis}
               </label>
@@ -239,7 +250,7 @@
               <button class="link" onclick={() => void setStatus(row, 'approved')}>{COPY.rowApprove}</button>
               <button class="link" onclick={() => void setStatus(row, 'skipped')}>{COPY.rowSkip}</button>
             {:else}
-              <span class="muted">{row.status === 'approved' ? COPY.rowApprove : COPY.rowSkip}</span>
+              <span class="muted">{row.status === 'approved' ? COPY.rowApproved : COPY.rowSkipped}</span>
             {/if}
           </span>
         </li>

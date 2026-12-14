@@ -4,6 +4,7 @@
 import { COPY } from './copy';
 
 const RULES: Array<{ test: RegExp; text: string }> = [
+  { test: /pages were not read/, text: 'Some pages were not read. The PDF text is too long to read in full.' },
   { test: /pdf_no_text|no text layer/i, text: 'This PDF has no text we can read. Scanned PDFs are not supported.' },
   { test: /PDF needs an AI key/i, text: COPY.pdfNeedsAi + '. Add one in Settings.' },
   { test: /PDF could not be opened/i, text: 'This PDF could not be opened.' },
@@ -12,7 +13,7 @@ const RULES: Array<{ test: RegExp; text: string }> = [
   { test: /statement is long/i, text: 'This statement is long. Only the first part was read.' },
   { test: /AI reply for part/i, text: 'Part of the AI reply could not be read. Those rows were skipped.' },
   { test: /overlaps an earlier import/i, text: 'You already imported this account for some of these dates. Matches are marked as already in your budget.' },
-  { test: /Slash dates were read as MM\/DD/i, text: 'Dates like 03/04 were read as month first. Check the dates.' },
+  { test: /Slash dates were read as MM\/DD/i, text: 'Dates like 03/04 could be March 4 or April 3. We read them as month first. Check the dates.' },
   { test: /Dates use both day-first and month-first/i, text: 'Some dates did not fit one format. Those rows were dropped.' },
   { test: /amounts were flipped/i, text: 'Card amounts were flipped so purchases show as spending. Check the signs.' },
   { test: /All amounts are positive/i, text: 'All amounts are positive. Check that spending is negative.' },
@@ -26,6 +27,22 @@ const RULES: Array<{ test: RegExp; text: string }> = [
   { test: /not a valid PDF/i, text: 'This file is not a valid PDF.' },
   { test: /binary data/i, text: 'This file is not plain text. Export it as CSV or OFX.' },
 ];
+
+/** Field names the server may use in a message. Any of these in a message means it is for developers, not users. */
+const FIELD_NAME = /\b[a-z]+(?:_[a-z]+)+\b/;
+
+/**
+ * Plain text for an error message from the server. Known field names get a plain sentence.
+ * Any other message with a field name gets the generic line. A plain sentence passes through unchanged.
+ */
+export function plainServerMessage(raw: string): string {
+  const text = raw.trim();
+  if (text === '') return COPY.genericError;
+  if (/default_account_id/.test(text)) return COPY.pickAccountFirst;
+  if (/category_id/.test(text)) return COPY.pickCategoryAgain;
+  if (FIELD_NAME.test(text)) return COPY.genericError;
+  return text;
+}
 
 const GENERIC = 'Check this file. Something may be off.';
 

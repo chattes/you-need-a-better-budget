@@ -164,6 +164,15 @@ function makeOutboxEntry<T extends WithTimestamps>(
   };
 }
 
+/**
+ * Runs after every local write that queues an outbox entry (upsert, upsertMany, delete).
+ * Auto-sync listens here. Loaded lazily, so this file does not import sync.ts (no cycle).
+ * Remote merges (applyRemote) and outbox bookkeeping never call it: that is what stops sync loops.
+ */
+function afterLocalWrite(): void {
+  void import('./auto-sync').then((m) => m.noteLocalWrite()).catch(() => undefined);
+}
+
 export class IdbRepository<T extends WithTimestamps> implements Repository<T> {
   constructor(private readonly entity: EntityName) {}
 
@@ -192,6 +201,7 @@ export class IdbRepository<T extends WithTimestamps> implements Repository<T> {
     await tx.objectStore(this.entity).put(entity as any);
     await tx.objectStore('outbox').put(makeOutboxEntry(this.entity, 'upsert', entity));
     await tx.done;
+    afterLocalWrite();
   }
 
   async upsertMany(entities: T[]): Promise<void> {
@@ -204,6 +214,7 @@ export class IdbRepository<T extends WithTimestamps> implements Repository<T> {
       await tx.objectStore('outbox').put(makeOutboxEntry(this.entity, 'upsert', entity));
     }
     await tx.done;
+    afterLocalWrite();
   }
 
   /** Soft delete: sets deleted_at and queues an outbox delete. */
@@ -218,6 +229,7 @@ export class IdbRepository<T extends WithTimestamps> implements Repository<T> {
       await tx.objectStore('outbox').put(makeOutboxEntry(this.entity, 'delete', deleted));
     }
     await tx.done;
+    afterLocalWrite();
   }
 
   async deleteMany(ids: string[]): Promise<void> {
@@ -276,12 +288,13 @@ export async function markOutboxSynced(ids: string[]): Promise<void> {
   await tx.done;
 }
 
-export async function incrementOutboxRetries(ids: string[]): Promise<void> {
+/** One refused try per entry: counts it and keeps the server's plain reason for the Server tab. */
+export async function incrementOutboxRetries(rejections: Array<{ id: string; reason: string }>): Promise<void> {
   const db = await getDb();
   const tx = db.transaction('outbox', 'readwrite');
-  for (const id of ids) {
+  for (const { id, reason } of rejections) {
     const entry = await tx.store.get(id);
-    if (entry) await tx.store.put({ ...entry, retries: entry.retries + 1 });
+    if (entry) await tx.store.put({ ...entry, retries: entry.retries + 1, last_error: reason });
   }
   await tx.done;
 }

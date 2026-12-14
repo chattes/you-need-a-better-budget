@@ -36,6 +36,7 @@ function batch(over: Partial<BatchInfo> = {}): BatchInfo {
   return {
     id: 'b1',
     status: 'parsed',
+    default_account_id: null,
     row_count: 3,
     duplicate_count: 0,
     ai: { input_tokens: 0, output_tokens: 0, cap_tokens: 400000, cap_reached: false },
@@ -344,7 +345,8 @@ describe('step 3 and 4: sort and review', () => {
     await flow.sort();
     const ok = await flow.patchRow('r1', { category_id: 'nope' });
     expect(ok).toBe(false);
-    expect(flow.state.rowError).toBe('category_id is not a category.');
+    // Behaviour change (bug 10): field names never reach the user. The raw server text is mapped to plain words.
+    expect(flow.state.rowError).toBe(COPY.pickCategoryAgain);
     expect(flow.state.stage).toBe('review');
   });
 

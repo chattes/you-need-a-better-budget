@@ -32,10 +32,11 @@
 
     <h2>AI features</h2>
     <p>
-      AI features are optional and stay off until you add your own key in Settings &gt; AI. Right now the only AI
-      feature is the connection test. When AI features are added to chat, import and the summary, they will send
-      only the text each needs. Your key is saved on your server, scrambled (encrypted). Set APP_SECRET to keep the
-      secret apart from your data file. You can delete the key at any time.
+      AI features are optional and stay off until you add your own key in Settings &gt; AI. The connection test
+      sends one short test message. Chat sends your question, and small pieces of your budget numbers and payee
+      names, to the AI company you picked. It sends them only for the question you asked. Statement import sends
+      payee names. For PDF statements it sends the text of each page. Your key is saved on your server, scrambled
+      (encrypted). Set APP_SECRET to keep the secret apart from your data file. You can delete the key at any time.
     </p>
 
     <h2>Hosting</h2>

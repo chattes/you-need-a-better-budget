@@ -26,6 +26,7 @@
   });
 </script>
 
+<div class="import-page">
 <header class="page-header">
   <h1>{COPY.pageTitle}</h1>
   <p class="muted">{COPY.pageIntro}</p>
@@ -43,6 +44,7 @@
 {/if}
 
 <ImportWizard />
+</div>
 
 <style>
   .page-header {
@@ -73,5 +75,11 @@
     display: flex;
     gap: var(--space-2);
     flex-wrap: wrap;
+  }
+  /* On phones the floating "+" button sits over the bottom of the page. Leave room so the last rows scroll above it. */
+  @media (max-width: 640px) {
+    .import-page {
+      padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+    }
   }
 </style>
