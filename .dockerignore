@@ -11,3 +11,10 @@ docs
 Dockerfile
 docker-compose.yml
 .dockerignore
+
+# Local server data (phase a)
+data
+*.db
+*.db-wal
+*.db-shm
+*.key

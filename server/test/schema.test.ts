@@ -1,0 +1,81 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ENTITY_NAMES } from '../db/entities.ts';
+import { currentVersion, migrate } from '../db/migrations.ts';
+import { makeTestDb, type TestDb } from './helpers.ts';
+
+describe('schema after migrate', () => {
+  let t: TestDb;
+
+  beforeEach(() => {
+    t = makeTestDb();
+  });
+
+  afterEach(() => {
+    t.close();
+  });
+
+  it('has the 12 entity tables', () => {
+    const tables = t.db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all()
+      .map((row) => String(row.name));
+    for (const entity of ENTITY_NAMES) {
+      expect(tables).toContain(entity);
+    }
+    expect(ENTITY_NAMES).toHaveLength(12);
+  });
+
+  it('has one _updated index per entity table (12 indexes)', () => {
+    const indexes = t.db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE '%_updated'")
+      .all()
+      .map((row) => String(row.name));
+    expect(indexes).toHaveLength(12);
+    for (const entity of ENTITY_NAMES) {
+      expect(indexes).toContain(`${entity}_updated`);
+    }
+  });
+
+  it('has the settings table and the migration table', () => {
+    const tables = t.db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all()
+      .map((row) => String(row.name));
+    expect(tables).toContain('settings');
+    expect(tables).toContain('schema_migrations');
+  });
+
+  it('does not create the later-phase tables yet', () => {
+    const tables = t.db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all()
+      .map((row) => String(row.name));
+    for (const later of ['llm_config', 'chat_threads', 'chat_messages', 'import_batches', 'import_rows', 'summary_cache']) {
+      expect(tables).not.toContain(later);
+    }
+  });
+
+  it('records version 1 and is safe to run twice', () => {
+    expect(currentVersion(t.db)).toBe(1);
+    expect(migrate(t.db)).toBe(1);
+    const count = t.db.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get();
+    expect(Number(count?.n)).toBe(1);
+  });
+
+  it('each entity table has exact columns: id (pk), data, updated_at, deleted_at (nullable)', () => {
+    for (const entity of ENTITY_NAMES) {
+      const cols = t.db.prepare(`PRAGMA table_info(${entity})`).all() as Array<{
+        name: string;
+        notnull: number;
+        pk: number;
+        type: string;
+      }>;
+      expect(cols).toHaveLength(4);
+      const byName = Object.fromEntries(cols.map((c) => [c.name, c]));
+      expect(byName.id).toMatchObject({ pk: 1, type: 'TEXT' });
+      expect(byName.data).toMatchObject({ notnull: 1, pk: 0, type: 'TEXT' });
+      expect(byName.updated_at).toMatchObject({ notnull: 1, pk: 0, type: 'TEXT' });
+      expect(byName.deleted_at).toMatchObject({ notnull: 0, pk: 0, type: 'TEXT' });
+    }
+  });
+});

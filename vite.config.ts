@@ -8,6 +8,11 @@ export default defineConfig({
       $lib: '/src/lib'
     }
   },
+  server: {
+    proxy: {
+      '/api': 'http://127.0.0.1:8787'
+    }
+  },
   build: {
     outDir: 'dist',
     sourcemap: false

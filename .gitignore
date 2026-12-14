@@ -7,3 +7,10 @@ dist
 docs/check-screens.md
 docs/check-code.md
 docs/check-screens/
+
+# Local server data (phase a)
+data/
+*.db
+*.db-wal
+*.db-shm
+*.key

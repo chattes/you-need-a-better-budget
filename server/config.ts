@@ -1,0 +1,44 @@
+export interface ServerConfig {
+  host: string;
+  port: number;
+  dataDir: string;
+  authRequired: boolean;
+  /** True when HOST is not a loopback address, so other machines can reach the server. */
+  exposedToNetwork: boolean;
+}
+
+export const LOGIN_NOT_BUILT_MESSAGE = 'Login is not built yet. See docs/plan-sqlite-ai.md section 14.';
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
+
+export function loadConfig(env: Record<string, string | undefined> = process.env): ServerConfig {
+  const host = env.HOST?.trim() || '127.0.0.1';
+
+  const portText = env.PORT?.trim() || '8787';
+  const port = Number(portText);
+  if (!/^\d+$/.test(portText) || !Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error('PORT must be a whole number from 1 to 65535.');
+  }
+
+  const dataDir = env.DATA_DIR?.trim() || './data';
+
+  const authText = (env.AUTH_REQUIRED ?? 'false').trim().toLowerCase();
+  if (authText !== 'true' && authText !== 'false') {
+    throw new Error('AUTH_REQUIRED must be true or false.');
+  }
+
+  return {
+    host,
+    port,
+    dataDir,
+    authRequired: authText === 'true',
+    exposedToNetwork: !LOOPBACK_HOSTS.has(host),
+  };
+}
+
+/** Throws when the config asks for something this build cannot do yet. */
+export function assertCanStart(config: ServerConfig): void {
+  if (config.authRequired) {
+    throw new Error(LOGIN_NOT_BUILT_MESSAGE);
+  }
+}
