@@ -48,6 +48,7 @@ export interface NewAccountInput {
 export interface ImportApi {
   createBatch(files: File[], defaultAccountId: string | null): Promise<CreateBatchResponse>;
   getBatch(id: string): Promise<BatchInfo>;
+  setBatchAccount(id: string, accountId: string): Promise<{ id: string; default_account_id: string }>;
   categorize(id: string, handlers: CategorizeHandlers): Promise<void>;
   getRows(id: string, query: RowsQuery): Promise<RowsPage>;
   patchRow(rowId: string, patch: RowPatch): Promise<ImportRow>;
@@ -351,6 +352,43 @@ export class ImportFlow {
     this.set({ defaultAccountId: id, newAccount: null });
   }
 
+  /** Step 1 mini form: creates the household account now (pushed to the server), then selects it. Returns true when done. */
+  async createAccountNow(input: NewAccountInput): Promise<boolean> {
+    const name = input.name.trim();
+    if (!name) {
+      this.set({ fileError: COPY.accountNameNeeded });
+      return false;
+    }
+    this.set({ busy: true, fileError: null });
+    try {
+      const id = await this.deps.createAccount({ name, type: input.type });
+      this.set({ busy: false, defaultAccountId: id, newAccount: null, accountsMade: this.state.accountsMade + 1 });
+      return true;
+    } catch (err) {
+      this.set({ busy: false, fileError: friendlyError(err) });
+      return false;
+    }
+  }
+
+  /**
+   * A restored batch whose account is gone: the user picks the one account for the whole batch.
+   * The server moves every row to it. Before a batch exists, this only sets the choice.
+   */
+  async chooseBatchAccount(accountId: string): Promise<void> {
+    const batchId = this.state.batchId;
+    if (!batchId) {
+      this.setDefaultAccount(accountId);
+      return;
+    }
+    this.set({ busy: true, error: null });
+    try {
+      await this.deps.api.setBatchAccount(batchId, accountId);
+      this.set({ busy: false, defaultAccountId: accountId });
+    } catch (err) {
+      this.set({ busy: false, error: friendlyError(err) });
+    }
+  }
+
   /** "Create a new account" with a name and type. The name is checked when reading starts. */
   setNewAccount(input: NewAccountInput | null): void {
     this.set({ newAccount: input, defaultAccountId: input ? null : this.state.defaultAccountId });
@@ -372,10 +410,10 @@ export class ImportFlow {
     this.goTo('uploading');
     try {
       let accountId = this.state.defaultAccountId;
-      let accountsMade = 0;
+      let accountsMade = this.state.accountsMade;
       if (newAccount) {
         accountId = await this.deps.createAccount({ name: newAccount.name.trim(), type: newAccount.type });
-        accountsMade = 1;
+        accountsMade += 1;
       }
       const res = await this.deps.api.createBatch(this.state.files, accountId);
       this.deps.session?.setItem(SESSION_KEY, res.id);
@@ -418,7 +456,12 @@ export class ImportFlow {
         onProgress: (p) => this.set({ progress: p }),
         onDone: (d) => {
           outcome.done = true;
-          this.set({ batchStatus: 'ready', sortNotice: d.cap_reached ? COPY.aiCapReached : null });
+          // The final total, so the "AI used" line is right after the sort ends.
+          this.set({
+            batchStatus: 'ready',
+            sortNotice: d.cap_reached ? COPY.aiCapReached : null,
+            aiUsed: d.tokens_used ?? this.state.aiUsed,
+          });
         },
         onError: (e) => {
           outcome.streamError = e;

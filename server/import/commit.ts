@@ -1,5 +1,6 @@
 // Commit a reviewed batch (plan 5.5, 8.7). One DB transaction. Writes go through the same upsert path
 // as sync (db/entities.ts upsertRow), so the browser gets the rows on its next pull by rev.
+import { payeeNameFor } from '../../shared/payee.ts';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
@@ -288,7 +289,8 @@ function commitInTransaction(db: DatabaseSync, batchId: string, body: CommitBody
         account_id: accountId,
         goal_id: null,
         type,
-        description: String(r.description_raw),
+        // The readable payee name (title case). Matching keys are computed from the lowercase text elsewhere.
+        description: payeeNameFor(String(r.description_raw), String(r.payee_clean)),
         notes: '',
         tags: rowTags,
         is_split: false,

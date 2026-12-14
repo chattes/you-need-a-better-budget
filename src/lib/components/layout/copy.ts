@@ -20,7 +20,7 @@ export const FIRST_RUN_COPY = {
   step3Locked: 'Add your statements first.',
   step4Title: 'Read your summary',
   step4Text: 'See what is happening with your money, in plain words.',
-  step4Button: 'Show my summary',
+  step4Button: 'See my summary',
   sample: 'Try with sample data',
   sampleHint: 'Fake numbers for a test budget. Every part works.',
   dismiss: 'I know my way around'

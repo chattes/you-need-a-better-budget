@@ -3,7 +3,16 @@
   import { accountsStore } from '$lib/stores/accounts.svelte';
   import { budgetStore } from '$lib/stores/budget.svelte';
   import { countRows, newestApprovedDate } from './review';
+  import {
+    accountBlockReason,
+    isUsableChoice,
+    readLastAccount,
+    startAccount,
+    usableAccounts,
+    writeLastAccount,
+  } from './account';
   import { COPY, ACCOUNT_TYPE_LABELS } from './copy';
+  import { aiUsedLine } from './tokens';
   import { friendlyWarnings } from './warnings';
   import { formatSize, isPdf } from './files';
   import Button from '../ui/Button.svelte';
@@ -16,18 +25,24 @@
 
   let fileInput: HTMLInputElement | undefined = $state();
   let dragging = $state(false);
-  let accountChoice = $state('');
   let newName = $state('');
   let newType = $state('chequing');
+  let householdName = $state('Household');
+  let householdType = $state('chequing');
 
-  const accounts = $derived(accountsStore.accounts.filter((a) => !a.is_closed && !a.deleted_at));
+  const accounts = $derived(usableAccounts(accountsStore.accounts));
   const accountName = (id: string | null) => accounts.find((a) => a.id === id)?.name ?? null;
   const approved = $derived(countRows(s.rows).approved);
-  const targetName = $derived(accountName(s.defaultAccountId) ?? COPY.accountNone);
+  const targetName = $derived(accountName(s.defaultAccountId) ?? COPY.pickAccountFirst);
+  // Every import goes into one account. After a restore, the saved account may be gone: then the user picks again.
+  const batchAccountOk = $derived(isUsableChoice(s.defaultAccountId, accounts));
+  const needsBatchAccount = $derived(s.batchId !== null && (s.stage === 'parsed' || s.stage === 'review') && !batchAccountOk);
+  // Why "Read my statements" is off. Null when it can go.
+  const readBlock = $derived(accountBlockReason(s.defaultAccountId, accounts, s.newAccount !== null));
+  const selectValue = $derived(s.newAccount ? NEW : batchAccountOk ? (s.defaultAccountId ?? '') : '');
   const hasPdf = $derived(s.files.some((f) => isPdf(f.name)));
-  const aiCapText = $derived(
-    s.aiCap > 0 ? COPY.aiUsed(String(Math.max(s.aiUsed, s.progress?.tokens_used ?? 0)), String(s.aiCap)) : '',
-  );
+  // Input tokens used so far against the per-batch cap. Kept on the review screen too, after the sort ends.
+  const aiCapText = $derived(s.aiCap > 0 ? aiUsedLine(Math.max(s.aiUsed, s.progress?.tokens_used ?? 0), s.aiCap) : '');
   const progressPct = $derived(
     s.progress && s.progress.total > 0 ? Math.min(100, Math.round((s.progress.done / s.progress.total) * 100)) : 0,
   );
@@ -44,13 +59,33 @@
     flow.addFiles(Array.from(e.dataTransfer?.files ?? []));
   }
 
+  // Step 1 starts with a sensible account: the only one, or the one used last time. Otherwise the user must choose.
+  $effect(() => {
+    if (s.stage !== 'idle' || s.newAccount) return;
+    const next = startAccount(accounts, s.defaultAccountId, readLastAccount(typeof localStorage !== 'undefined' ? localStorage : null));
+    if (next !== s.defaultAccountId) flow.setDefaultAccount(next);
+  });
+
   function chooseAccount(value: string) {
-    accountChoice = value;
     if (value === NEW) {
       flow.setNewAccount({ name: newName, type: newType });
-    } else {
-      flow.setDefaultAccount(value || null);
+      return;
     }
+    flow.setDefaultAccount(value || null);
+    if (value) writeLastAccount(typeof localStorage !== 'undefined' ? localStorage : null, value);
+  }
+
+  /** The mini form shown when no account exists yet: creates it, pushes it, selects it. */
+  async function createHousehold() {
+    const created = await flow.createAccountNow({ name: householdName, type: householdType });
+    if (created && s.defaultAccountId) writeLastAccount(typeof localStorage !== 'undefined' ? localStorage : null, s.defaultAccountId);
+  }
+
+  /** After a restore whose account was deleted: the user picks the one account for this batch. */
+  async function pickBatchAccount(value: string) {
+    if (!value) return;
+    await flow.chooseBatchAccount(value);
+    if (s.defaultAccountId) writeLastAccount(typeof localStorage !== 'undefined' ? localStorage : null, s.defaultAccountId);
   }
 
   function changeNewAccount() {
@@ -138,21 +173,41 @@
           </ul>
         {/if}
 
-        <div class="field">
-          <label for="import-account">{COPY.accountLabel}</label>
-          <select
-            id="import-account"
-            value={accountChoice}
-            onchange={(e) => chooseAccount((e.currentTarget as HTMLSelectElement).value)}
-            disabled={s.busy}
-          >
-            <option value="">{COPY.accountNone}</option>
-            {#each accounts as a (a.id)}<option value={a.id}>{a.name}</option>{/each}
-            <option value={NEW}>{COPY.accountNew}</option>
-          </select>
-        </div>
+        {#if accounts.length === 0 && !s.newAccount}
+          <div class="household" aria-labelledby="household-title">
+            <h3 id="household-title">{COPY.householdTitle}</h3>
+            <p class="muted">{COPY.householdHint}</p>
+            <div class="field">
+              <label for="household-name">{COPY.newAccountName}</label>
+              <input id="household-name" type="text" maxlength="80" bind:value={householdName} />
+            </div>
+            <div class="field">
+              <label for="household-type">{COPY.newAccountType}</label>
+              <select id="household-type" bind:value={householdType}>
+                {#each Object.entries(ACCOUNT_TYPE_LABELS) as [value, label] (value)}<option {value}>{label}</option>{/each}
+              </select>
+            </div>
+            <Button onclick={() => void createHousehold()} disabled={s.busy}>
+              {s.busy ? COPY.householdCreating : COPY.householdCreate}
+            </Button>
+          </div>
+        {:else}
+          <div class="field">
+            <label for="import-account">{COPY.accountLabel}</label>
+            <select
+              id="import-account"
+              value={selectValue}
+              onchange={(e) => chooseAccount((e.currentTarget as HTMLSelectElement).value)}
+              disabled={s.busy}
+            >
+              {#if !batchAccountOk && !s.newAccount}<option value="">{COPY.accountPlaceholder}</option>{/if}
+              {#each accounts as a (a.id)}<option value={a.id}>{a.name}</option>{/each}
+              <option value={NEW}>{COPY.accountNew}</option>
+            </select>
+          </div>
+        {/if}
 
-        {#if accountChoice === NEW}
+        {#if s.newAccount}
           <div class="new-account">
             <div class="field">
               <label for="new-account-name">{COPY.newAccountName}</label>
@@ -167,10 +222,27 @@
           </div>
         {/if}
 
+        {#if readBlock && s.stage === 'idle'}<p class="muted" role="note">{readBlock}</p>{/if}
         <div class="actions">
-          <Button onclick={() => void flow.readStatements()} disabled={s.files.length === 0 || s.busy}>
+          <Button onclick={() => void flow.readStatements()} disabled={s.files.length === 0 || s.busy || readBlock !== null}>
             {s.stage === 'uploading' ? 'Reading...' : COPY.readStatements}
           </Button>
+        </div>
+      </section>
+    </Card>
+  {/if}
+
+  {#if needsBatchAccount}
+    <Card>
+      <section aria-labelledby="step-batch-account">
+        <h2 id="step-batch-account">{COPY.accountLabel}</h2>
+        <p class="notice" role="note">{COPY.pickAccountBeforeSort}</p>
+        <div class="field">
+          <label for="batch-account">{COPY.accountLabel}</label>
+          <select id="batch-account" value="" onchange={(e) => void pickBatchAccount((e.currentTarget as HTMLSelectElement).value)} disabled={s.busy}>
+            <option value="">{COPY.accountPlaceholder}</option>
+            {#each accounts as a (a.id)}<option value={a.id}>{a.name}</option>{/each}
+          </select>
         </div>
       </section>
     </Card>
@@ -212,7 +284,7 @@
         </ul>
         <p class="muted">{targetName} · {s.rowCount} {COPY.rowsFound}</p>
         <div class="actions">
-          <Button onclick={() => void flow.sort()} disabled={s.busy || s.rowCount === 0}>{COPY.continueToSort}</Button>
+          <Button onclick={() => void flow.sort()} disabled={s.busy || s.rowCount === 0 || needsBatchAccount}>{COPY.continueToSort}</Button>
           <Button variant="ghost" onclick={() => void flow.startOver()} disabled={s.busy}>{COPY.startOver}</Button>
         </div>
       </section>
@@ -239,6 +311,7 @@
   {/if}
 
   {#if s.stage === 'review'}
+    {#if aiCapText}<p class="muted ai-used">{aiCapText}</p>{/if}
     {#if s.sortNotice}<p class="notice" role="status">{s.sortNotice}</p>{/if}
     {#if s.confirmOpen}
       <Card>
@@ -257,7 +330,7 @@
       <ReviewTable />
       {#if s.commitError}<p class="error" role="alert">{s.commitError}</p>{/if}
       <div class="actions footer">
-        <Button onclick={() => flow.openConfirm()} disabled={s.busy}>{COPY.addToBudget}</Button>
+        <Button onclick={() => flow.openConfirm()} disabled={s.busy || needsBatchAccount}>{COPY.addToBudget}</Button>
         <Button variant="ghost" onclick={() => void flow.startOver()} disabled={s.busy}>{COPY.startOver}</Button>
       </div>
       <p class="muted small">{COPY.unsaved}</p>
@@ -275,7 +348,7 @@
         <ul class="counts">
           <li><strong>{s.result.committed}</strong> {COPY.doneAdded}</li>
           <li><strong>{s.skippedCount}</strong> {COPY.doneSkipped}</li>
-          <li><strong>{s.result.created.rules}</strong> {COPY.doneRulesLearned}</li>
+          <li>{COPY.doneRulesLearned(s.result.created.rules)}</li>
           <li><strong>{s.accountsMade}</strong> {COPY.doneAccountsMade}</li>
         </ul>
         {#if s.syncNotice}<p class="notice">{s.syncNotice}</p>{/if}

@@ -38,6 +38,32 @@ describe('summary input (what the AI may read)', () => {
     expect(input.biggest_spending).toEqual({ name: 'Rent', spent: '$1,500.00' });
   });
 
+  it('a category with spending and no budget is unbudgeted, not over budget, in the AI input', () => {
+    seed(t.db, 'categories', 'cat-gifts', {
+      group_id: null,
+      name: 'Gifts',
+      icon: 'Tag',
+      color: '#000',
+      monthly_target: 0,
+      target_percent: null,
+      cadence: 'monthly',
+      due_day: null,
+      rollover_mode: 'starts_fresh',
+      duration: 'ongoing',
+      duration_month: null,
+      note: '',
+      is_archived: false,
+      created_at: '2026-01-01T00:00:00.000Z',
+      device_id: 'test'
+    });
+    seedSummaryTxn(t.db, 'tx-gift', { date: '2026-12-09', amount: -2_500, payee: 'pay-groc', category: 'cat-gifts', description: 'gift card' });
+    const input = summaryInputOf(loadSummaryFacts(t.db, SUMMARY_TODAY));
+    expect(input.unbudgeted_count).toBe(1);
+    expect(input.unbudgeted).toEqual([{ name: 'Gifts', spent: '$25.00' }]);
+    expect((input.over_budget as Array<{ name: string }>).map((o) => o.name)).not.toContain('Gifts');
+    expect(input.over_budget_count).toBe(1);
+  });
+
   it('never holds a transaction description or a payee name', () => {
     seedSummaryTxn(t.db, 'tx-hostile', {
       date: '2026-12-09',

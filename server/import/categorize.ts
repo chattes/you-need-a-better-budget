@@ -292,7 +292,8 @@ export async function categorizeBatch(opts: CategorizeOptions): Promise<Categori
         stage: 'ai',
         done: processed,
         total: undecided.length,
-        tokens_used: startIn + aiUsedIn + startOut + aiUsedOut,
+        // Input tokens only: this is the number the per-batch cap is checked against.
+        tokens_used: startIn + aiUsedIn,
       });
     }
   }
@@ -414,6 +415,12 @@ export async function categorizeBatch(opts: CategorizeOptions): Promise<Categori
     ai: provider !== null,
     cap_reached: capReached,
   };
-  await emit('batch_done', { ready, needs_review: needsReview, ai: summary.ai, cap_reached: capReached });
+  await emit('batch_done', {
+    ready,
+    needs_review: needsReview,
+    ai: summary.ai,
+    cap_reached: capReached,
+    tokens_used: startIn + aiUsedIn,
+  });
   return summary;
 }

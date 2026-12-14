@@ -45,7 +45,7 @@
     </ul>
   {/if}
   <form class="row" onsubmit={(e) => { e.preventDefault(); void addRule(); }}>
-    <Field label="Payee text"><input bind:value={pattern} /></Field>
+    <Field label="Name contains"><input bind:value={pattern} /></Field>
     <Field label="Category">
       <select bind:value={categoryId}>
         <option value="">Choose…</option>

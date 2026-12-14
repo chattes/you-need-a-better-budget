@@ -9,6 +9,7 @@
   import { subscriptionsStore } from '$lib/stores/subscriptions.svelte';
   import { navigationStore } from '$lib/stores/navigation.svelte';
   import { labelsStore } from '$lib/stores/rules.svelte';
+  import { visibleNavGroups } from './nav';
   import { sampleStore } from '$lib/stores/sample.svelte';
   import { location } from 'svelte-spa-router';
   import Toast from '../ui/Toast.svelte';
@@ -23,6 +24,7 @@
     ChartColumn,
     Repeat,
     Upload,
+    MessageSquare,
     Settings,
     MoreHorizontal,
     Plus,
@@ -35,33 +37,19 @@
   let quickAddOpen = $state(false);
   let collapsed = $state<Record<string, boolean>>({});
 
-  // Spec §2.1 sidebar groups, in order. Household and Money Coach are not built (see PROGRESS.md).
-  const groups = [
-    {
-      name: 'Overview',
-      items: [
-        { href: '#/', label: 'Dashboard', icon: LayoutDashboard },
-        { href: '#/transactions', label: 'Activity', icon: ArrowLeftRight },
-        { href: '#/budget', label: 'Budget', icon: Wallet },
-        { href: '#/import', label: 'Import', icon: Upload }
-      ]
-    },
-    {
-      name: 'Plan',
-      items: [
-        { href: '#/calendar', label: 'Calendar', icon: CalendarDays },
-        { href: '#/goals', label: 'Goals', icon: Target }
-      ]
-    },
-    {
-      name: 'Insights',
-      items: [
-        { href: '#/net-worth', label: 'Net Worth', icon: Landmark },
-        { href: '#/reports', label: 'Reports', icon: ChartColumn },
-        { href: '#/subscriptions', label: 'Subscriptions', icon: Repeat }
-      ]
-    }
-  ];
+  // Icon for each sidebar href. The list of items and groups comes from nav.ts (visibleNavGroups).
+  const icons: Record<string, typeof Settings> = {
+    '#/': LayoutDashboard,
+    '#/transactions': ArrowLeftRight,
+    '#/budget': Wallet,
+    '#/import': Upload,
+    '#/chat': MessageSquare,
+    '#/calendar': CalendarDays,
+    '#/goals': Target,
+    '#/net-worth': Landmark,
+    '#/reports': ChartColumn,
+    '#/subscriptions': Repeat
+  };
 
   onMount(() => {
     void accountsStore.load();
@@ -80,9 +68,7 @@
 <div class="shell">
   <nav class="sidebar" aria-label="Primary">
     <a class="brand" href="#/" aria-label="You Need a Better Budget, home"><img src="/logo.svg" alt="" width="28" height="28" /><span>YNBB</span></a>
-    {#each groups as group (group.name)}
-      {@const visible = group.items.filter((i) => !navigationStore.isHidden(i.href))}
-      {#if visible.length > 0}
+    {#each visibleNavGroups(navigationStore.hidden) as group (group.name)}
       <section class="nav-group">
         <button
           class="group-title"
@@ -93,12 +79,12 @@
           <span class="chev" class:closed={collapsed[group.name]}><ChevronDown size={14} /></span>
         </button>
         {#if !collapsed[group.name]}
-          {#each visible as item (item.href)}
-            <a href={item.href} aria-current={$location === item.href.slice(1) ? 'page' : undefined}><item.icon size={18} /><span>{item.label}</span></a>
+          {#each group.items as item (item.href)}
+            {@const Icon = icons[item.href]}
+            <a href={item.href} aria-current={$location === item.href.slice(1) ? 'page' : undefined}><Icon size={18} /><span>{item.label}</span></a>
           {/each}
         {/if}
       </section>
-      {/if}
     {/each}
     <section class="nav-group">
       <a href="#/settings" aria-current={$location === '/settings' ? 'page' : undefined}><Settings size={18} /><span>Settings</span></a>
@@ -139,6 +125,7 @@
   {#if moreOpen}
     <div class="more-backdrop" role="presentation" onclick={() => (moreOpen = false)}></div>
     <div class="more-sheet" role="menu" aria-label="More">
+      <a href="#/chat" role="menuitem" onclick={() => (moreOpen = false)}><MessageSquare size={18} />Ask</a>
       <a href="#/net-worth" role="menuitem" onclick={() => (moreOpen = false)}><Landmark size={18} />Net Worth</a>
       <a href="#/reports" role="menuitem" onclick={() => (moreOpen = false)}><ChartColumn size={18} />Reports</a>
       <a href="#/subscriptions" role="menuitem" onclick={() => (moreOpen = false)}><Repeat size={18} />Subscriptions</a>
@@ -258,8 +245,8 @@
     }
     .shell-main {
       padding: var(--space-4);
-      /* Clears the bottom bar and the + button, so the last row stays visible. */
-      padding-bottom: calc(var(--bottom-bar) + 5rem);
+      /* Clears the bottom bar, the + button and the phone's safe area, so the last row stays visible. */
+      padding-bottom: calc(var(--bottom-bar) + 5rem + env(safe-area-inset-bottom, 0px));
     }
     .fab {
       display: flex;

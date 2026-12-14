@@ -5,5 +5,5 @@ export const PRIVACY_AI_PARAGRAPHS = [
   'Chat sends your question to the AI company you picked. It also sends some budget numbers and payee names. It sends them only for the question you asked.',
   'The dashboard summary sends category names, goal names and money totals to that AI company. It does not send payee names, notes or account names. It sends them only when a new summary is written.',
   'Statement import sends payee names. For PDF statements, it sends the text of each page.',
-  'Your key is saved on your server, scrambled (encrypted). Set APP_SECRET to keep the secret apart from your data file. You can delete the key at any time.'
+  'Your key is saved on your server, in scrambled (encrypted) form. To keep the scrambling secret apart from your data, set APP_SECRET on the server (a secret word you choose). You can delete the key at any time.'
 ] as const;

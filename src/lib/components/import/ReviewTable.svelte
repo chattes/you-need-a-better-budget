@@ -107,8 +107,8 @@
   }
 
   async function savePayee(row: ImportRow) {
-    const draft = (payeeDrafts[row.id] ?? row.payee_clean).trim();
-    if (!draft || draft === row.payee_clean) {
+    const draft = (payeeDrafts[row.id] ?? row.payee_name).trim();
+    if (!draft || draft === row.payee_name) {
       payeeDrafts = withoutKey(payeeDrafts, row.id);
       return;
     }
@@ -126,7 +126,7 @@
     if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
     if (e.key === 'Escape') {
       payeeDrafts = withoutKey(payeeDrafts, row.id);
-      (e.currentTarget as HTMLInputElement).value = row.payee_clean;
+      (e.currentTarget as HTMLInputElement).value = row.payee_name;
       (e.currentTarget as HTMLInputElement).blur();
     }
   }
@@ -198,7 +198,7 @@
               type="text"
               aria-label={COPY.payeeLabel}
               maxlength="200"
-              value={payeeDrafts[row.id] ?? row.payee_clean}
+              value={payeeDrafts[row.id] ?? row.payee_name}
               oninput={(e) => (payeeDrafts = { ...payeeDrafts, [row.id]: (e.currentTarget as HTMLInputElement).value })}
               onblur={() => void savePayee(row)}
               onkeydown={(e) => onPayeeKey(e, row)}
@@ -269,7 +269,7 @@
         {#each leftOut as row (row.id)}
           <li class:busy={busyRow === row.id}>
             <span>{row.date}</span>
-            <span>{row.payee_clean}</span>
+            <span>{row.payee_name}</span>
             <span class="amt">{formatCents(row.amount_cents)}</span>
             <span class="muted">{leftOutReason(row) ?? COPY.leftOutReason}</span>
             <button class="link" disabled={busyRow === row.id} onclick={() => void includeAnyway(row)}>{COPY.leftOutInclude}</button>
@@ -285,7 +285,7 @@
       <p class="muted">{COPY.alreadyInBudgetHint}</p>
       <ul>
         {#each duplicates as row (row.id)}
-          <li><span>{row.date}</span> <span>{row.payee_clean}</span> <span class="amt">{formatCents(row.amount_cents)}</span></li>
+          <li><span>{row.date}</span> <span>{row.payee_name}</span> <span class="amt">{formatCents(row.amount_cents)}</span></li>
         {/each}
       </ul>
     </details>

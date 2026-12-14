@@ -172,7 +172,7 @@
     </Field>
 
     <details bind:open={advancedOpen}>
-      <summary>Advanced options</summary>
+      <summary>More options</summary>
       <div class="advanced">
         <fieldset class="radio-group">
           <legend>When a month ends</legend>

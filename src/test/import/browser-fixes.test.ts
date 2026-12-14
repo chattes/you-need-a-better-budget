@@ -14,6 +14,7 @@ function row(id: string, over: Partial<ImportRow> = {}): ImportRow {
     amount_cents: -1000,
     description_raw: 'SHOP',
     payee_clean: 'shop',
+    payee_name: 'Shop',
     is_duplicate: false,
     decided_by: 'rule',
     proposal: { type: 'expense', category_id: 'c1', tags: [], flags: [], confidence: 0.9 },
@@ -137,8 +138,8 @@ describe('wording (check 12)', () => {
     expect(COPY.noAccountMatch.endsWith('.')).toBe(false);
   });
 
-  it('the account option says what happens, in plain words', () => {
-    expect(COPY.accountNone).not.toMatch(/Let the file decide/);
+  it('the account prompt says what happens, in plain words (no "let the file decide")', () => {
+    expect(COPY.accountPlaceholder).not.toMatch(/Let the file decide|named in the file/);
   });
 
   it('the approve button text is plain when nothing is ready', () => {

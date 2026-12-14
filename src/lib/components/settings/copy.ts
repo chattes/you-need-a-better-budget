@@ -27,24 +27,24 @@ export const AI_COPY = {
   privacyTitle: 'Your AI key',
   privacyTest: 'Test connection sends one short message to the AI company you picked. It does this only when you press the button.',
   privacyChat:
-    'Chat sends your question, and some budget numbers and payee names, to that AI company. It sends them only for the question you asked. Statement import sends payee names. For PDF statements, it sends the text of each page.',
+    'Chat sends your question to that AI company. It also sends some budget numbers and payee names, only for the question you asked. Statement import sends payee names. For PDF statements, it sends the text of each page.',
   privacySummary:
     'The dashboard summary sends category names, goal names and money totals to that AI company. It does not send payee names, notes or account names. It sends them only when a new summary is written.',
   privacyKey:
-    'Your key is saved on this computer, in your budget server database, scrambled (encrypted). Set APP_SECRET to keep the secret apart from your data file. The app never shows your full key again. You can delete it at any time, and the AI features turn off.',
+    'Your key is saved on your server, in scrambled (encrypted) form. To keep the scrambling secret apart from your data, set APP_SECRET on the server (a secret word you choose). The app never shows your full key again. You can delete it at any time, and the AI features turn off.',
   privacyNoKey: 'Without a key, the budget, CSV import, and rules still work. Nothing is sent to an AI company.'
 } as const;
 
 export const SERVER_COPY = {
   intro:
-    'Your budget is kept in this browser and on your server. Sync copies changes both ways. The newest change wins.',
+    'Your budget is kept in this browser and on your server. Sync sends and gets changes both ways. If both sides changed the same item, the newer change is kept.',
   server: 'Server',
   connected: 'Connected',
   notReachable: 'Not reachable',
   checking: 'Checking…',
   lastSynced: 'Last synced',
   never: 'Never',
-  notSentYet: 'Not sent yet',
+  notSentYet: 'Waiting to send',
   changeWord: 'change',
   changesWord: 'changes',
   samplePaused: 'Sync is paused while sample data is loaded.',
@@ -53,7 +53,7 @@ export const SERVER_COPY = {
   sampleFirst: 'Sample data is loaded. Clear it first, then sync.',
   offline: 'The server is not reachable. You are working offline.',
   syncFailed: 'Sync failed. Try again.',
-  syncDone: 'Sync done. Got {pulled} changes. Sent {pushed}.',
+  syncDone: 'Sync done. Got {pulled} changes. {pushed} changes sent.',
   changedElsewhere: 'Changed on another device ({entity}, {id}…). We kept the server version.',
   notSaved: '{count} changes could not be saved. Reason: {reasons}',
   retry: 'Retry',

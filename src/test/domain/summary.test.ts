@@ -1,7 +1,7 @@
 // Summary facts (shared/summary-facts.ts) and the no-AI summary (shared/plain-summary.ts). Synthetic data only.
 import { describe, expect, it } from 'vitest';
 import { plainSummary, PLAIN_COPY } from '$lib/domain/plain-summary';
-import { buildSummaryFacts, type SummaryData, type SummaryFacts } from '$lib/domain/summary-facts';
+import { buildSummaryFacts, isUnbudgeted, type SummaryData, type SummaryFacts } from '$lib/domain/summary-facts';
 import type { Category, Transaction } from '$lib/domain/types';
 
 const FACTS: SummaryFacts = {
@@ -14,6 +14,8 @@ const FACTS: SummaryFacts = {
   biggestSpending: { name: 'Rent', spentCents: 150_000 },
   overBudget: [{ name: 'Dining', overCents: 5_200, percentPast: 26 }],
   overBudgetCount: 1,
+  unbudgeted: [],
+  unbudgetedCount: 0,
   goals: [{ name: 'Trip fund', percent: 40 }],
   netWorthCents: 480_000,
   overPlannedCents: 0
@@ -181,9 +183,28 @@ describe('buildSummaryFacts (same numbers as the Dashboard)', () => {
 //          NOT counted: refund +50.00, transfer pair 400.00, split parent 300.00, deleted 99.99 -> spentCents 90000
 //   Budgeted: groceries 500.00 + dining 100.00 + fun 100.00 + car 0 = 700.00 -> left 1,300.00, over_planned 0
 //   Fun rolls over: Nov budget 100.00 with no spend -> carried 100.00; Dec available 100 + 100 - 250 = -50.00
-//   Car available 0 - 200.00 = -200.00 (over 200.00, 100 percent of a zero budget)
+//   Car: budget 0, no carried money, spent 200.00 -> NOT over budget. It is "spent with no budget set" (unbudgeted).
+//        Its Available is -200.00, but that is not an overspend: the person never set a budget for it.
 //   Dining available 100 - 150 = -50.00 (over 50.00, 50 percent); Groceries available 500 - 300 = 200.00 (not over)
 //   Net worth: chequing 1,000.00 - Visa owed 200.00 = 800.00; the closed savings 500.00 is left out.
+describe('isUnbudgeted: no budget set is not an overspend', () => {
+  it('budget 0, no carried money, some spending: unbudgeted', () => {
+    expect(isUnbudgeted(0, 0, 8_731)).toBe(true);
+  });
+  it('a budget is set: not unbudgeted (even when over)', () => {
+    expect(isUnbudgeted(10_000, 0, 15_000)).toBe(false);
+  });
+  it('carried money is set: not unbudgeted', () => {
+    expect(isUnbudgeted(0, 10_000, 15_000)).toBe(false);
+  });
+  it('no spending: not unbudgeted', () => {
+    expect(isUnbudgeted(0, 0, 0)).toBe(false);
+  });
+  it('negative carried money (owed from last month) is a real overspend, not unbudgeted', () => {
+    expect(isUnbudgeted(0, -5_000, 8_731)).toBe(false);
+  });
+});
+
 describe('summary facts: money rules, hand-computed', () => {
   const acct = (id: string, name: string, type: string, balance: number, is_closed: boolean) =>
     ({ id, name, type, balance, currency: 'CAD', is_closed, deleted_at: null }) as never;
@@ -257,12 +278,38 @@ describe('summary facts: money rules, hand-computed', () => {
     expect(f.leftCents).toBe(130_000);
     expect(f.overPlannedCents).toBe(0);
     expect(f.biggestSpending).toEqual({ name: 'Groceries', spentCents: 30_000 });
+    // Car has no budget, so it is not an overspend. Dining and Fun are the real over-budget rows.
     expect(f.overBudget).toEqual([
-      { name: 'Car', overCents: 20_000, percentPast: 100 },
       { name: 'Dining', overCents: 5_000, percentPast: 50 },
       { name: 'Fun', overCents: 5_000, percentPast: 50 }
     ]);
-    expect(f.overBudgetCount).toBe(3);
+    expect(f.overBudgetCount).toBe(2);
+  });
+
+  it('Car (no budget, no carried money, 200.00 spent) is unbudgeted, not over budget', () => {
+    const f = buildSummaryFacts(month, '2026-12', '2026-12-13', 'CAD');
+    expect(f.unbudgeted).toEqual([{ name: 'Car', spentCents: 20_000 }]);
+    expect(f.unbudgetedCount).toBe(1);
+    expect(f.overBudget.map((o) => o.name)).not.toContain('Car');
+  });
+
+  it('the no-AI sentences say "spent with no budget set", not "over budget", for Car', () => {
+    const text = plainSummary(buildSummaryFacts(month, '2026-12', '2026-12-13', 'CAD'));
+    expect(text).toBe(
+      'This month you expect $2,000.00 of income. You spent $900.00, and Groceries got the most. $1,300.00 is not budgeted yet. 2 spots are over budget. The worst is Dining, by $50.00. Car has $200.00 spent with no budget set.'
+    );
+    expect(text).not.toMatch(/Car.*over budget/);
+  });
+
+  it('a category with a budget and spending above it is over budget, not unbudgeted', () => {
+    const f = buildSummaryFacts(
+      { ...month, categories: [cat('c2', 'Dining', 10_000)], transactions: [tx('d1', '2026-12-03', -15_000, 'c2')] },
+      '2026-12',
+      '2026-12-13',
+      'CAD'
+    );
+    expect(f.overBudget).toEqual([{ name: 'Dining', overCents: 5_000, percentPast: 50 }]);
+    expect(f.unbudgeted).toEqual([]);
   });
 
   it('net worth counts open accounts only: 1,000.00 minus 200.00 owed', () => {

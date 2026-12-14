@@ -1,5 +1,6 @@
 // The fixed, small input the summary AI reads (plan 5.7, 10). Built from the same shared functions as the
-// Dashboard. It holds totals, category names that are over budget, goal names and net worth.
+// Dashboard. It holds totals, category names that are over budget, category names with spending and no budget,
+// goal names and net worth.
 // It never holds transaction descriptions, payee names, account names or notes.
 import type { DatabaseSync } from 'node:sqlite';
 import { formatCents } from '../../shared/money.ts';
@@ -46,6 +47,7 @@ function money(cents: number, currency: string): string {
 function inputWith(
   facts: SummaryFacts,
   over: Array<{ name: string; over: string; percent_past: number }>,
+  unbudgeted: Array<{ name: string; spent: string }>,
   goals: Array<{ name: string; percent_done: number }>
 ): Record<string, unknown> {
   const c = facts.currency;
@@ -62,6 +64,8 @@ function inputWith(
       : null,
     over_budget_count: facts.overBudgetCount,
     over_budget: over,
+    unbudgeted_count: facts.unbudgetedCount,
+    unbudgeted,
     goals,
     net_worth: money(facts.netWorthCents, c)
   };
@@ -78,13 +82,15 @@ export function summaryInputOf(facts: SummaryFacts): Record<string, unknown> {
     over: money(o.overCents, c),
     percent_past: o.percentPast
   }));
+  let unbudgeted = facts.unbudgeted.map((u) => ({ name: u.name, spent: money(u.spentCents, c) }));
   let goals = facts.goals.map((g) => ({ name: g.name, percent_done: g.percent }));
-  let input = inputWith(facts, over, goals);
+  let input = inputWith(facts, over, unbudgeted, goals);
   while (canonicalJson(input).length > SUMMARY_INPUT_MAX_CHARS) {
     if (goals.length > 0) goals = goals.slice(0, -1);
+    else if (unbudgeted.length > 0) unbudgeted = unbudgeted.slice(0, -1);
     else if (over.length > 0) over = over.slice(0, -1);
     else break;
-    input = inputWith(facts, over, goals);
+    input = inputWith(facts, over, unbudgeted, goals);
   }
   return input;
 }

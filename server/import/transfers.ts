@@ -117,7 +117,7 @@ export function pairSameAccount(rows: readonly SameAccountCandidate[]): Array<[n
 }
 
 /** Plain reason shown on a row that is left out. Same text on both rows of a pair. */
-export const LEFT_OUT_REASON = 'Moved between your own accounts. Left out so it is not counted twice.';
+export const LEFT_OUT_REASON = 'A transfer between your own accounts. Skipped so it is not counted twice.';
 
 /** Marks a proposal as one leg of a left-out same-account pair. `partnerId` is the other row's id. */
 export function markLeftOut(proposal: { internal_pair?: boolean; pair_id?: string; skip_reason?: string }, partnerId: string): void {

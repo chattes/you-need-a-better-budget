@@ -20,7 +20,7 @@ function leftOutRow(id: string, over: Partial<ImportRow> = {}): ImportRow {
   return row(id, {
     status: 'skipped',
     decided_by: 'none',
-    proposal: { type: 'transfer', category_id: null, tags: [], flags: [], confidence: 0, internal_pair: true, pair_id: 'other', skip_reason: 'Moved between your own accounts. Left out so it is not counted twice.' },
+    proposal: { type: 'transfer', category_id: null, tags: [], flags: [], confidence: 0, internal_pair: true, pair_id: 'other', skip_reason: 'A transfer between your own accounts. Skipped so it is not counted twice.' },
     ...over,
   });
 }
@@ -34,6 +34,7 @@ function row(id: string, over: Partial<ImportRow> = {}): ImportRow {
     amount_cents: -500,
     description_raw: 'X',
     payee_clean: 'x',
+    payee_name: 'X',
     is_duplicate: false,
     decided_by: 'rule',
     proposal: { type: 'expense', category_id: 'c1', tags: [], flags: [], confidence: 0.9 },
@@ -157,7 +158,7 @@ describe('left-out rows', () => {
   });
 
   it('leftOutReason returns the server reason, or null when there is none', () => {
-    expect(leftOutReason(leftOutRow('a'))).toBe('Moved between your own accounts. Left out so it is not counted twice.');
+    expect(leftOutReason(leftOutRow('a'))).toBe('A transfer between your own accounts. Skipped so it is not counted twice.');
     expect(leftOutReason(leftOutRow('b', { proposal: { type: 'transfer', category_id: null, tags: [], flags: [], confidence: 0, skip_reason: '  ' } }))).toBeNull();
     expect(leftOutReason(row('c'))).toBeNull();
   });

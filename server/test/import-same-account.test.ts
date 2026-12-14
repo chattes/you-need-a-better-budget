@@ -158,7 +158,7 @@ describe('same-account moves in a batch', () => {
     expect(credit).toMatchObject({ status: 'skipped', is_duplicate: 0 });
     expect(debit.proposal).toMatchObject({ internal_pair: true, pair_id: credit.id, skip_reason: LEFT_OUT_REASON });
     expect(credit.proposal).toMatchObject({ internal_pair: true, pair_id: debit.id, skip_reason: LEFT_OUT_REASON });
-    expect(LEFT_OUT_REASON).toBe('Moved between your own accounts. Left out so it is not counted twice.');
+    expect(LEFT_OUT_REASON).toBe('A transfer between your own accounts. Skipped so it is not counted twice.');
     // The other rows of both files stay pending for the user.
     expect(rows.filter((x) => x.status === 'pending')).toHaveLength(5);
   });
@@ -247,7 +247,8 @@ describe('same-account moves in a batch', () => {
     approveAllPending(r.id);
     commitBatch(db, r.id, {}, NOW);
     const written = txs().map((x) => x.description);
-    expect(written).toContain('CARD PAYMENT THANK YOU');
+    // Committed transactions carry the readable payee name (title case). The import row keeps the original.
+    expect(written).toContain('Card Payment Thank You');
     expect(written).not.toContain('PAYMENT RECEIVED THANK YOU');
   });
 
@@ -259,7 +260,7 @@ describe('same-account moves in a batch', () => {
     expect(result.committed).toBe(5);
     const written = txs();
     expect(written.map((x) => x.description).sort()).toEqual(
-      ['BOOKSHOP SYNTH', 'COFFEE SHOP SYNTH', 'GROCERY MART SYNTH', 'HARDWARE SYNTH STORE', 'PAYROLL SYNTH CO'].sort(),
+      ['Bookshop Synth', 'Coffee Shop Synth', 'Grocery Mart Synth', 'Hardware Synth Store', 'Payroll Synth Co'].sort(),
     );
     const account = JSON.parse(String(db.prepare('SELECT data FROM accounts WHERE id = ?').get(A)?.data)) as { balance: number };
     const balance = account.balance;
@@ -331,7 +332,7 @@ describe('end to end: upload, sort, review, commit, pull', () => {
         .filter((c) => c.entity === 'transactions')
         .map((c) => c.data.description)
         .sort();
-      expect(moved).toEqual(['BOOKSHOP SYNTH', 'COFFEE SHOP SYNTH', 'GROCERY MART SYNTH', 'HARDWARE SYNTH STORE', 'PAYROLL SYNTH CO'].sort());
+      expect(moved).toEqual(['Bookshop Synth', 'Coffee Shop Synth', 'Grocery Mart Synth', 'Hardware Synth Store', 'Payroll Synth Co'].sort());
     } finally {
       fresh.close();
     }

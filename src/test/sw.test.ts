@@ -158,6 +158,35 @@ describe('public/sw.js', () => {
     expect(putCalls.map((c) => [c.cache, c.url])).toEqual([['ynbb-v2', `${ORIGIN}/assets/x.js`]]);
   });
 
+  it('caches the logo and icons the shell shows (cache first, so they load offline)', async () => {
+    const { handlers, fakeFetch, putCalls } = loadWorker({ network: () => response() });
+    const event = fetchEvent('/logo.svg', 'GET', 'no-cors');
+    fire(handlers, 'fetch', event);
+    expect(event.respondWith).toHaveBeenCalledTimes(1);
+    await firstArg(event.respondWith);
+    await settle();
+    expect(fakeFetch).toHaveBeenCalledTimes(1);
+    expect(putCalls.map((c) => [c.cache, c.url])).toEqual([['ynbb-v2', `${ORIGIN}/logo.svg`]]);
+  });
+
+  it('serves the logo from the cache when the network is down', async () => {
+    const logo = response();
+    const { handlers, fakeFetch } = loadWorker({
+      network: undefined,
+      cachedUrls: { [`${ORIGIN}/logo.svg`]: logo },
+    });
+    const event = fetchEvent('/logo.svg', 'GET', 'no-cors');
+    fire(handlers, 'fetch', event);
+    expect(await firstArg(event.respondWith)).toBe(logo);
+    expect(fakeFetch).not.toHaveBeenCalled();
+  });
+
+  it('install lists the logo and icons with the shell files', () => {
+    // The install step passes SHELL + STATIC to cache.addAll. Checked in the source text.
+    expect(SW_SOURCE).toMatch(/const STATIC = \[[^\]]*'\/logo\.svg'/);
+    expect(SW_SOURCE).toMatch(/const STATIC = \[[^\]]*'\/icons\/icon-192\.svg'/);
+  });
+
   it('falls back to /index.html when a navigation is offline', async () => {
     const shell = response();
     const { handlers, fakeCaches } = loadWorker({

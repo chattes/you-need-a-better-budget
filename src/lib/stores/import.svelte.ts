@@ -15,6 +15,7 @@ const flow = new ImportFlow({
         () => client.createBatch(files, defaultAccountId)
       ),
     getBatch: (id) => client.getBatch(id),
+    setBatchAccount: (id, accountId) => client.setBatchAccount(id, accountId),
     categorize: (id, handlers) => client.categorize(id, handlers),
     getRows: (id, query) => client.getRows(id, query),
     patchRow: (rowId, patch) => client.patchRow(rowId, patch),

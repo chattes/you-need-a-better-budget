@@ -2,13 +2,15 @@
 // Rules in plain words:
 // - /api/ requests are never touched here. The server always answers them fresh.
 // - Page loads go to the network first. If the network is down, the saved index.html is used.
-// - Only the shell files and /assets/ (files with a hash in the name) are served from the cache first.
+// - Only the shell files, the static icons and /assets/ (files with a hash in the name) are served from the cache first.
 // - Only good answers are saved: status OK, same origin, and not marked "no-store".
 const CACHE = 'ynbb-v2';
 const SHELL = ['/', '/index.html', '/manifest.json'];
+// Small public files the shell shows (logo, icons). Cached the same way, so they show offline.
+const STATIC = ['/logo.svg', '/favicon.svg', '/icons/icon-192.svg', '/icons/icon-512.svg'];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)));
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll([...SHELL, ...STATIC])));
   self.skipWaiting();
 });
 
@@ -35,8 +37,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache first, only for the shell and the hashed build files.
-  if (!SHELL.includes(url.pathname) && !url.pathname.startsWith('/assets/')) return;
+  // Cache first, only for the shell, the static icons and the hashed build files.
+  const cacheable = SHELL.includes(url.pathname) || STATIC.includes(url.pathname) || url.pathname.startsWith('/assets/');
+  if (!cacheable) return;
 
   event.respondWith(
     caches.match(event.request).then((cached) => {

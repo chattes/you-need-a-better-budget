@@ -65,6 +65,10 @@
     color: var(--color-text-secondary);
     margin-bottom: var(--space-1);
   }
+  /* Your own message is plain text. Keep the Shift+Enter line breaks (no HTML is used here). */
+  .bubble.user .text {
+    white-space: pre-wrap;
+  }
   .text p {
     margin: 0 0 var(--space-2);
     white-space: normal;

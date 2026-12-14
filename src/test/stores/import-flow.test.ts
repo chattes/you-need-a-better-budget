@@ -23,6 +23,7 @@ function row(i: number, over: Partial<ImportRow> = {}): ImportRow {
     amount_cents: -1000,
     description_raw: `SHOP ${i}`,
     payee_clean: `shop ${i}`,
+    payee_name: `Shop ${i}`,
     is_duplicate: false,
     decided_by: 'rule',
     proposal: { type: 'expense', category_id: 'c1', tags: [], flags: [], confidence: 0.9 },

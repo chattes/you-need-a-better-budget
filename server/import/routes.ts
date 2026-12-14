@@ -1,4 +1,5 @@
 // /api/import routes (plan 5.5, 5.8). Upload, poll, rows, edit, approve, commit, cancel.
+import { payeeNameFor } from '../../shared/payee.ts';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { streamSSE } from 'hono/streaming';
@@ -96,6 +97,7 @@ function rowView(r: Record<string, unknown>) {
     amount_cents: Number(r.amount_cents),
     description_raw: String(r.description_raw),
     payee_clean: String(r.payee_clean),
+    payee_name: payeeNameFor(String(r.description_raw), String(r.payee_clean)),
     is_duplicate: Number(r.is_duplicate) === 1,
     decided_by: String(r.decided_by),
     proposal: JSON.parse(String(r.proposal_json)) as Proposal,
@@ -195,7 +197,7 @@ export function importRoutes(deps: ImportDeps): Hono {
     return c.json({
       id: batch.id,
       status: batch.status,
-      /** The account chosen for this import (null = let the file decide). The page restores it on Continue. */
+      /** The one account for this whole import (null = none chosen, e.g. an API upload). The page restores it on Continue. */
       default_account_id: batch.default_account_id ?? null,
       row_count: Number(batch.row_count),
       duplicate_count: Number(dupes?.n ?? 0),
@@ -207,6 +209,46 @@ export function importRoutes(deps: ImportDeps): Hono {
       },
     });
   });
+
+  // Set the one account for the whole batch. Used when a restored batch's account was deleted: the user picks again.
+  // Every row of the batch moves to it, so no row is left without an account at commit.
+  routes.patch(
+    '/batches/:id',
+    bodyLimit({ maxSize: 4 * 1024, onError: (c) => fail(c, 413, 'invalid_input', 'Body is too large.') }),
+    async (c) => {
+      const id = c.req.param('id');
+      const batch = findBatch(db, id);
+      if (!batch) return fail(c, 404, 'not_found', 'No such import batch.');
+      if (batch.status !== 'parsed' && batch.status !== 'ready') {
+        return fail(c, 409, 'conflict', 'This import can no longer change its account.');
+      }
+      if (running.has(id)) return fail(c, 409, 'conflict', SORTING_STILL_RUNNING);
+      let json: unknown;
+      try {
+        json = await c.req.json();
+      } catch {
+        return fail(c, 400, 'invalid_input', 'Body must be JSON.');
+      }
+      const chosen = z.object({ default_account_id: uuid }).safeParse(json);
+      if (!chosen.success) return fail(c, 400, 'invalid_input', 'The chosen account id is not valid.');
+      const exists = db.prepare('SELECT 1 FROM accounts WHERE id = ? AND deleted_at IS NULL').get(chosen.data.default_account_id);
+      if (!exists) return fail(c, 400, 'invalid_input', 'That account was not found. Pick another account.');
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        db.prepare('UPDATE import_rows SET account_id = ? WHERE batch_id = ?').run(chosen.data.default_account_id, id);
+        db.prepare('UPDATE import_batches SET default_account_id = ?, updated_at = ? WHERE id = ?').run(
+          chosen.data.default_account_id,
+          deps.now().toISOString(),
+          id,
+        );
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
+      return c.json({ id, default_account_id: chosen.data.default_account_id });
+    },
+  );
 
   routes.post('/batches/:id/categorize', (c) => {
     const id = c.req.param('id');

@@ -38,7 +38,7 @@ export type BatchStatus = 'parsed' | 'categorizing' | 'ready' | 'committed' | 'c
 export interface BatchInfo {
   id: string;
   status: BatchStatus;
-  /** The account chosen when the batch was made. Null = the file decided. */
+  /** The one account for the whole batch. Null only for uploads that named none (API use). */
   default_account_id: string | null;
   row_count: number;
   duplicate_count: number;
@@ -70,6 +70,8 @@ export interface ImportRow {
   amount_cents: number;
   description_raw: string;
   payee_clean: string;
+  /** Readable payee name for display (title case). payee_clean is the lowercase matching text. */
+  payee_name: string;
   is_duplicate: boolean;
   decided_by: DecidedBy | string;
   proposal: ImportProposal;
@@ -98,6 +100,8 @@ export interface CategorizeDone {
   needs_review: number;
   ai: { input_tokens: number; output_tokens: number } | boolean;
   cap_reached: boolean;
+  /** Input tokens used by this batch in total (the number the per-batch cap is checked against). */
+  tokens_used?: number;
 }
 
 export interface CategorizeProgress {
@@ -145,6 +149,19 @@ export function createBatch(files: File[], defaultAccountId: string | null, fetc
 
 export function getBatch(id: string, fetcher?: Fetcher): Promise<BatchInfo> {
   return apiJson<BatchInfo>(`/import/batches/${encodeURIComponent(id)}`, {}, fetcher);
+}
+
+/** Sets the one account for the whole batch (every row moves to it). Used after a restore when the old account is gone. */
+export function setBatchAccount(
+  id: string,
+  accountId: string,
+  fetcher?: Fetcher,
+): Promise<{ id: string; default_account_id: string }> {
+  return apiJson<{ id: string; default_account_id: string }>(
+    `/import/batches/${encodeURIComponent(id)}`,
+    { method: 'PATCH', body: JSON.stringify({ default_account_id: accountId }) },
+    fetcher,
+  );
 }
 
 /** Runs rules, then AI. Calls handlers as events arrive. Resolves when the stream ends. */

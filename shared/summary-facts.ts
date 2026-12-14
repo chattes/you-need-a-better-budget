@@ -8,6 +8,7 @@ import {
   carriedBalance,
   categoryAvailable,
   categoryBudget,
+  categorySpent,
   plannedIncome,
   spentInMonth,
   totalBudgeted
@@ -19,6 +20,8 @@ import type { Account, Category, CategoryGroup, Goal, IncomePlan, MonthBudget, T
 
 /** How many over-budget categories the summary lists (biggest first). */
 export const SUMMARY_MAX_OVER = 5;
+/** How many unbudgeted categories the summary lists (biggest spending first). */
+export const SUMMARY_MAX_UNBUDGETED = 5;
 /** How many goals the summary lists. */
 export const SUMMARY_MAX_GOALS = 5;
 /** Names longer than this are cut. Keeps the AI input small. */
@@ -43,6 +46,21 @@ export interface OverBudgetFact {
   percentPast: number;
 }
 
+/** A category with spending but no budget set. Not an overspend. */
+export interface UnbudgetedFact {
+  name: string;
+  /** Spent in the month, in cents. Always above zero. */
+  spentCents: number;
+}
+
+/**
+ * True when a category has no budget set: budget 0, no carried money, and some spending.
+ * The Budget page shows its Available below zero, but that is not an overspend.
+ */
+export function isUnbudgeted(budget: number, carried: number, spent: number): boolean {
+  return budget === 0 && carried === 0 && spent > 0;
+}
+
 export interface SummaryFacts {
   /** The month the numbers are for, YYYY-MM. */
   month: string;
@@ -59,10 +77,14 @@ export interface SummaryFacts {
   overPlannedCents: number;
   /** The category with the most spending this month, or null when nothing was spent. */
   biggestSpending: { name: string; spentCents: number } | null;
-  /** Categories whose available money is below zero. Biggest overspend first. At most SUMMARY_MAX_OVER. */
+  /** Categories whose available money is below zero, with a budget set. Biggest overspend first. At most SUMMARY_MAX_OVER. */
   overBudget: OverBudgetFact[];
   /** Every over-budget category, not only the listed ones. */
   overBudgetCount: number;
+  /** Categories with spending and no budget set. Not counted as over budget. Biggest spending first. */
+  unbudgeted: UnbudgetedFact[];
+  /** Every unbudgeted category, not only the listed ones. */
+  unbudgetedCount: number;
   /** Live goals, in name order. At most SUMMARY_MAX_GOALS. */
   goals: Array<{ name: string; percent: number }>;
   /** Net worth today, in cents. */
@@ -102,10 +124,16 @@ export function buildSummaryFacts(
   const budgeted = totalBudgeted(live, month, data.monthBudgets, planned);
 
   const over: OverBudgetFact[] = [];
+  const unbudgeted: UnbudgetedFact[] = [];
   for (const c of live) {
     const budget = categoryBudget(c, month, data.monthBudgets, planned);
     const carried = carriedBalance(c, data.transactions, data.monthBudgets, month, planFor);
     const available = categoryAvailable(c, data.transactions, data.monthBudgets, month, planned, carried);
+    const spentHere = categorySpent(data.transactions, c.id, month);
+    if (isUnbudgeted(budget, carried, spentHere)) {
+      unbudgeted.push({ name: clip(c.name), spentCents: spentHere });
+      continue;
+    }
     if (available >= 0) continue;
     // Over = the money below zero in Available. It includes carried money, so it matches the Budget page.
     const overCents = -available;
@@ -113,6 +141,7 @@ export function buildSummaryFacts(
     over.push({ name: clip(c.name), overCents, percentPast });
   }
   over.sort((a, b) => b.overCents - a.overCents || byText(a.name, b.name));
+  unbudgeted.sort((a, b) => b.spentCents - a.spentCents || byText(a.name, b.name));
 
   const bounds = monthBounds(month);
   const breakdown = spendingBreakdown(
@@ -143,6 +172,8 @@ export function buildSummaryFacts(
     biggestSpending: top && top.amount > 0 ? { name: clip(top.name), spentCents: top.amount } : null,
     overBudget: over.slice(0, SUMMARY_MAX_OVER),
     overBudgetCount: over.length,
+    unbudgeted: unbudgeted.slice(0, SUMMARY_MAX_UNBUDGETED),
+    unbudgetedCount: unbudgeted.length,
     goals,
     netWorthCents: snapshot(data.accounts, today).net_worth
   };

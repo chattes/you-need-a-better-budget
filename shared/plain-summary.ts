@@ -17,6 +17,8 @@ export const PLAIN_COPY = {
   noOverBudget: 'No category is over budget.',
   oneOverBudget: 'Over budget: {name}, by {amount}.',
   manyOverBudget: '{count} spots are over budget. The worst is {name}, by {amount}.',
+  oneUnbudgeted: '{name} has {amount} spent with no budget set.',
+  manyUnbudgeted: '{count} categories have money spent with no budget set. The biggest is {name}, at {amount}.',
   goal: 'Your goal {name} is {percent}% done.'
 } as const;
 
@@ -25,7 +27,7 @@ function fill(template: string, values: Record<string, string | number>): string
 }
 
 /**
- * Up to five plain sentences about the month. Money is shown with the currency of the facts.
+ * Up to six plain sentences about the month. Money is shown with the currency of the facts.
  * With no transactions at all, the answer is only the "add your statements" line.
  */
 export function plainSummary(facts: SummaryFacts): string {
@@ -73,6 +75,22 @@ export function plainSummary(facts: SummaryFacts): string {
         count: facts.overBudgetCount,
         name: biggestOver.name,
         amount: money(biggestOver.overCents)
+      })
+    );
+  }
+
+  // Spending with no budget set is said apart from over-budget spots. It is not an overspend.
+  const biggestUnbudgeted = facts.unbudgeted[0];
+  if (biggestUnbudgeted && facts.unbudgetedCount === 1) {
+    sentences.push(
+      fill(PLAIN_COPY.oneUnbudgeted, { name: biggestUnbudgeted.name, amount: money(biggestUnbudgeted.spentCents) })
+    );
+  } else if (biggestUnbudgeted) {
+    sentences.push(
+      fill(PLAIN_COPY.manyUnbudgeted, {
+        count: facts.unbudgetedCount,
+        name: biggestUnbudgeted.name,
+        amount: money(biggestUnbudgeted.spentCents)
       })
     );
   }

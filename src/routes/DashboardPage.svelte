@@ -5,7 +5,7 @@
   import { transactionsStore } from '$lib/stores/transactions.svelte';
   import { scheduledStore } from '$lib/stores/scheduled.svelte';
   import { formatCents } from '$lib/domain/money';
-  import { overBudget, receivedIncome, spentInMonth } from '$lib/domain/budget';
+  import { receivedIncome, spentInMonth } from '$lib/domain/budget';
   import { expandScheduled } from '$lib/domain/scheduled';
   import { addMonths, currentMonth, todayIso, monthRange, formatMonth } from '$lib/utils/date';
   import Donut, { type Segment } from '$lib/components/ui/Donut.svelte';
@@ -13,7 +13,7 @@
   import FirstRunGuide from '$lib/components/layout/FirstRunGuide.svelte';
   import SummaryCard from '$lib/components/dashboard/SummaryCard.svelte';
   import { goalsStore } from '$lib/stores/goals.svelte';
-  import { buildSummaryFacts } from '$lib/domain/summary-facts';
+  import { buildSummaryFacts, isUnbudgeted } from '$lib/domain/summary-facts';
   import Button from '$lib/components/ui/Button.svelte';
   import { sampleStore } from '$lib/stores/sample.svelte';
   import Dialog from '$lib/components/ui/Dialog.svelte';
@@ -36,19 +36,29 @@
     budget: number;
     spent: number;
     available: number;
+    /** Real overspend: a budget (or carried money) is set and Available is below zero. */
     over: boolean;
+    /** Money past zero in Available, in cents. Same number as the Budget page's Available, with the sign flipped. */
+    overBy: number;
+    /** No budget set (budget 0, no carried money) but spending. Not an overspend. */
+    unbudgeted: boolean;
     fundsGroup: boolean;
   }
 
   const rows = $derived<Row[]>(
     categories.map((c) => {
       const available = budgetStore.availableFor(c.id);
+      const budget = budgetStore.budgetFor(c.id);
+      const spent = budgetStore.spentFor(c.id);
+      const unbudgeted = isUnbudgeted(budget, budgetStore.carriedFor(c.id), spent);
       return {
         category: c,
-        budget: budgetStore.budgetFor(c.id),
-        spent: budgetStore.spentFor(c.id),
+        budget,
+        spent,
         available,
-        over: available < 0,
+        over: !unbudgeted && available < 0,
+        overBy: -available,
+        unbudgeted,
         fundsGroup: groupName(c).toLowerCase() === 'funds'
       };
     })
@@ -82,11 +92,15 @@
   const troubleSpots = $derived(
     rows
       .filter((r) => r.over)
-      .map((r) => ({ ...r, ...overBudget(r.budget, r.spent) }))
+      .map((r) => ({
+        ...r,
+        amount: r.overBy,
+        percent: r.budget > 0 ? Math.round((r.overBy / r.budget) * 100) : 100
+      }))
       .sort((a, b) => b.amount - a.amount)
   );
 
-  const unbudgeted = $derived(rows.filter((r) => r.budget === 0 && r.spent > 0));
+  const unbudgeted = $derived(rows.filter((r) => r.unbudgeted));
 
   // Income vs Expenses: last six months, ending at the shown month.
   const monthly = $derived.by(() => {
@@ -212,7 +226,7 @@
   <article class="stat">
     <span class="label">Spent</span>
     <strong class="value">{formatCents(spent)}</strong>
-    <span class="sub">Received {formatCents(received)}</span>
+    <span class="sub">Total spending this month</span>
   </article>
   <button class="stat stat-button" onclick={() => (explainerOpen = true)}>
     <span class="label">Remaining</span>
@@ -249,8 +263,12 @@
       <ul class="rows">
         {#each visibleRows as r (r.category.id)}
           <li>
-            <span class="name">{r.category.name}{#if r.over}<em class="over-tag">OVER</em>{/if}</span>
-            <span class="nums">{formatCents(r.budget)} / {formatCents(r.spent)} / <b class:neg={r.available < 0}>{formatCents(r.available)}</b></span>
+            <span class="name">{r.category.name}{#if r.over}<em class="over-tag">OVER</em>{:else if r.unbudgeted}<em class="unbudgeted-tag">No budget set</em>{/if}</span>
+            {#if r.unbudgeted}
+              <span class="nums muted">You spent {formatCents(r.spent)} here and set no budget</span>
+            {:else}
+              <span class="nums">{formatCents(r.budget)} / {formatCents(r.spent)} / <b class:neg={r.available < 0}>{formatCents(r.available)}</b></span>
+            {/if}
           </li>
         {/each}
       </ul>
@@ -258,7 +276,7 @@
   </section>
 
   <section class="card">
-    <h2>Trouble spots</h2>
+    <h2>Over budget</h2>
     {#if troubleSpots.length === 0}
       <p class="muted">Nothing over budget</p>
     {:else}
@@ -266,7 +284,7 @@
         {#each troubleSpots as t (t.category.id)}
           <li>
             <span class="name">{t.category.name}</span>
-            <span class="neg">{formatCents(t.amount)} over · {t.percent}% past budget</span>
+            <span class="neg">Over by {formatCents(t.amount)}{#if t.budget > 0} · {t.percent}% past budget{/if}</span>
           </li>
         {/each}
       </ul>
@@ -274,7 +292,7 @@
   </section>
 
   <section class="card">
-    <h2>Unbudgeted spending</h2>
+    <h2>No budget set</h2>
     {#if unbudgeted.length === 0}
       <p class="muted">Every category with spending has a budget.</p>
     {:else}
@@ -282,7 +300,7 @@
         {#each unbudgeted as r (r.category.id)}
           <li>
             <span class="name">{r.category.name}</span>
-            <span>{formatCents(r.spent)} <a href="#/budget">+ Allocate to budget</a></span>
+            <span>{formatCents(r.spent)} <a href="#/budget">+ Set a budget</a></span>
           </li>
         {/each}
       </ul>
@@ -463,6 +481,15 @@
   .nums {
     white-space: nowrap;
     color: var(--color-text-secondary);
+  }
+  .unbudgeted-tag {
+    margin-left: var(--space-2);
+    font-style: normal;
+    font-size: 0.65rem;
+    color: #fff;
+    background: var(--color-warning);
+    border-radius: 4px;
+    padding: 0 4px;
   }
   .over-tag {
     margin-left: var(--space-2);

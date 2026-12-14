@@ -15,6 +15,7 @@ function row(id: string, over: Partial<ImportRow> = {}): ImportRow {
     amount_cents: -1000,
     description_raw: 'GROCERY MART SYNTH',
     payee_clean: 'grocery mart synth',
+    payee_name: 'Grocery Mart Synth',
     is_duplicate: false,
     decided_by: 'rule',
     proposal: { type: 'expense', category_id: 'c1', tags: [], flags: [], confidence: 0.9 },

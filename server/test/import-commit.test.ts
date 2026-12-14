@@ -67,7 +67,7 @@ describe('commit', () => {
     const rows = txs();
     expect(rows.every((x) => Number.isSafeInteger(x.amount as number))).toBe(true);
     expect(rows.every((x) => x.device_id === 'server')).toBe(true);
-    expect(rows[0]).toMatchObject({ date: '2026-01-05', amount: -450, description: 'COFFEE SHOP #1234 TORONTO', account_id: A, type: 'expense' });
+    expect(rows[0]).toMatchObject({ date: '2026-01-05', amount: -450, description: 'Coffee Shop #1234 Toronto', account_id: A, type: 'expense' });
     const revs = rows.map((x) => x.rev);
     expect(revs).toEqual([...revs].sort((a, b) => a - b));
     expect(new Set(revs).size).toBe(revs.length);
@@ -111,7 +111,7 @@ describe('commit', () => {
       NOW,
     );
     expect(out.created).toMatchObject({ categories: 1, groups: 1 });
-    expect(txs().find((x) => x.description === 'COFFEE SHOP #1234 TORONTO')).toMatchObject({ category_id: newCat });
+    expect(txs().find((x) => x.description === 'Coffee Shop #1234 Toronto')).toMatchObject({ category_id: newCat });
   });
 
   it('a category id that does not exist becomes uncategorised, not an error', async () => {
