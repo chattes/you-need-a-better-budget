@@ -1,28 +1,24 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { categoriesStore } from '$lib/stores/categories.svelte';
-  import { budgetStore } from '$lib/stores/budget.svelte';
   import { accountsStore } from '$lib/stores/accounts.svelte';
+  import { budgetStore } from '$lib/stores/budget.svelte';
+  import { transactionsStore } from '$lib/stores/transactions.svelte';
   import { getSetting, setSetting } from '$lib/storage/indexeddb';
-  import { getSpreadsheetId } from '$lib/storage/sync';
   import Card from '../ui/Card.svelte';
   import Button from '../ui/Button.svelte';
   import { sampleStore } from '$lib/stores/sample.svelte';
 
   const DISMISS_KEY = 'onboarding_dismissed';
   let dismissed = $state(true);
-  let sheetConnected = $state(false);
 
   onMount(async () => {
     dismissed = (await getSetting(DISMISS_KEY)) === 'true';
-    sheetConnected = Boolean(await getSpreadsheetId());
   });
 
   const steps = $derived([
-    { label: 'Connect your Google Sheet (optional)', href: '#/settings', done: sheetConnected },
-    { label: 'Create your categories', href: '#/budget', done: categoriesStore.categories.length > 0 },
-    { label: 'Set your income', href: '#/budget', done: budgetStore.plan !== null },
-    { label: 'Add an account', href: '#/settings', done: accountsStore.accounts.length > 0 }
+    { label: 'Add an account', href: '#/settings', done: accountsStore.accounts.length > 0 },
+    { label: 'Import transactions', href: '#/transactions', done: transactionsStore.transactions.length > 0 },
+    { label: 'Set your budget', href: '#/budget', done: budgetStore.plan !== null }
   ]);
   const doneCount = $derived(steps.filter((s) => s.done).length);
 
@@ -48,7 +44,7 @@
     </ol>
     <div class="try">
       <Button variant="secondary" onclick={() => void sampleStore.load()}>Try with sample data</Button>
-      <span class="hint">Demo budget, all features, no Google needed.</span>
+      <span class="hint">A demo budget with made-up numbers. Every feature works.</span>
     </div>
     <button class="link" onclick={() => void dismiss()}>I'll explore on my own</button>
   </Card>

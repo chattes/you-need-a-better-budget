@@ -1,6 +1,6 @@
 <script lang="ts">
   import AccountsSection from '$lib/components/settings/AccountsSection.svelte';
-  import DataSourceTab from '$lib/components/settings/DataSourceTab.svelte';
+  import ServerTab from '$lib/components/settings/ServerTab.svelte';
   import SampleDataCard from '$lib/components/settings/SampleDataCard.svelte';
   import CategoriesGroupsTab from '$lib/components/settings/CategoriesGroupsTab.svelte';
   import ImportExportTab from '$lib/components/settings/ImportExportTab.svelte';
@@ -10,7 +10,7 @@
   import NavigationTab from '$lib/components/settings/NavigationTab.svelte';
 
   type TabKey =
-    | 'data-source'
+    | 'server'
     | 'accounts'
     | 'categories'
     | 'rules'
@@ -19,7 +19,7 @@
     | 'navigation'
     | 'danger';
   const TABS: Array<{ key: TabKey; label: string }> = [
-    { key: 'data-source', label: 'Google Sheets' },
+    { key: 'server', label: 'Server' },
     { key: 'accounts', label: 'Accounts' },
     { key: 'categories', label: 'Categories & groups' },
     { key: 'rules', label: 'Rules & tags' },
@@ -28,7 +28,7 @@
     { key: 'navigation', label: 'Navigation' },
     { key: 'danger', label: 'Danger zone' }
   ];
-  let tab = $state<TabKey>('data-source');
+  let tab = $state<TabKey>('server');
 </script>
 
 <h1>Settings</h1>
@@ -48,8 +48,8 @@
 </div>
 
 <div class="sections">
-  {#if tab === 'data-source'}
-    <DataSourceTab />
+  {#if tab === 'server'}
+    <ServerTab />
     <SampleDataCard />
   {:else if tab === 'accounts'}
     <AccountsSection />

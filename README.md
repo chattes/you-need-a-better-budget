@@ -1,11 +1,10 @@
 # You Need a Better Budget (YNBB)
 
-A free, open-source budgeting app that runs in your browser. Your data lives in a Google Sheet that **you** own. There is no server to sign up for and no account to create with us.
+A free, open-source budgeting app. You can run it on your own computer with a small Node server and one SQLite file.
 
 - **Free and open source** under the MIT license.
-- **Browser only.** It is a static web app. Nothing runs on a server we control.
-- **Your data stays yours.** It lives in your own Google Sheet and in your browser.
-- **Works offline.** The app keeps a local copy in IndexedDB and syncs when you connect.
+- **Local-first.** The app keeps a local copy in your browser and syncs with your own server.
+- **Your data, one file.** The server saves everything in `budget.db`, on a disk you control.
 
 ## Screenshots
 
@@ -32,70 +31,68 @@ _Screenshot placeholder: Reports and Net Worth_
 
 ## Privacy
 
-- **No server.** The app is only HTML, CSS and JavaScript. It does not send your budget to any server operated by this project.
-- **No analytics, no ads, no tracking cookies.** There is no analytics code on any page.
-- **Your data is in your Google Sheet.** When you connect Google, the app creates a spreadsheet named **YNBB Budget** in your Google Drive. It only reads and writes files that it creates (the `drive.file` permission).
-- **Sign-in tokens stay in memory.** The Google access token is held in memory and is never saved to local storage.
+- **Your data stays with you.** The server saves data only in the `budget.db` file on your computer (or in your Docker volume).
+- **No analytics, no ads, no tracking cookies.**
+- **No login yet.** Run YNBB only on your own computer. Do not expose it to your network.
 
 ## Quick start
 
-### Option 1: use a hosted copy
+Full steps are in [docs/self-hosting.md](docs/self-hosting.md).
 
-Open <https://you-need-a-better-budget.vercel.app>. Sign-in there is limited to test users until Google verification is complete; **Try with sample data** works for everyone. If you host your own copy, see [Self-hosting](docs/self-hosting.md).
-
-### Option 2: run it with Docker
-
-From the cloned repository folder:
-
-```bash
-GOOGLE_CLIENT_ID=your-id.apps.googleusercontent.com docker compose up -d
-```
-
-Then open http://localhost:8080. You can also leave `GOOGLE_CLIENT_ID` empty and paste the client ID in **Settings** later. Full details are in [docs/self-hosting.md](docs/self-hosting.md).
-
-### Option 3: run it locally for development
+### Option 1: run with npm
 
 Requires Node.js 24.
 
 ```bash
-git clone https://github.com/chattes/you-need-a-better-budget.git
-cd you-need-a-better-budget
-npm install
+npm ci
+npm run build
+npm start
+```
+
+Open http://127.0.0.1:8787.
+
+### Option 2: run with Docker Compose
+
+```bash
+docker compose up -d
+```
+
+Open http://127.0.0.1:8080.
+
+### Option 3: develop
+
+```bash
+npm ci
 npm run dev
 ```
 
-Open http://localhost:5173. The app works without Google. Add a client ID only when you want Sheets sync.
+Open http://localhost:5173. The dev page talks to the server on port 8787, so start it too with `npm run dev:server`.
 
-## Google sign-in
+### Static demo (Vercel)
 
-Google Sheets sync needs a Google OAuth client ID. You create it once in Google Cloud. The steps are in [docs/google-client-id.md](docs/google-client-id.md).
-
-The app looks for the client ID in this order:
-
-1. `GOOGLE_CLIENT_ID` in the Docker container (written to `config.js` at start).
-2. `VITE_GOOGLE_CLIENT_ID` at build time (for example in `.env.local`).
-3. A value you paste in **Settings > Google client ID** (saved in this browser only).
-
-Without a client ID the app still works fully offline. Only the Google sync buttons are disabled.
+The Vercel deploy serves only the static app. It has no server, so it cannot save data. Full features need the Node server above.
 
 ## Scripts
 
 ```bash
 npm run dev        # Vite dev server
+npm run dev:server # Node server with auto-restart
 npm run build      # Production build into dist/
-npm run preview    # Preview dist/
+npm start          # Run the Node server (serves dist/ and /api)
 npm test           # Unit tests (Vitest)
 npm run lint       # ESLint
-npm run typecheck  # TypeScript check
+npm run typecheck  # TypeScript checks (app and server)
 npm run format     # Prettier
 ```
 
 ## Project layout
 
 - `src/lib/domain/`: the budget engine. Pure TypeScript with no UI and no I/O. Money is stored as integer cents.
-- `src/lib/storage/`: IndexedDB cache, Google Sheets client, and sync (outbox, last write wins).
+- `src/lib/storage/`: local cache and sync with the server.
 - `src/lib/components/` and `src/routes/`: the Svelte 5 user interface.
-- `docker/`, `Dockerfile`, `docker-compose.yml`: the self-hosting image.
+- `server/`: the Hono server with `node:sqlite`. It serves `dist/` and `/api/*`.
+- `shared/`: types and utilities shared between the app and the server.
+- `Dockerfile`, `docker-compose.yml`: the Docker image and compose file.
 
 ## Contributing
 

@@ -1,39 +1,27 @@
-// Sync engine: pull remote changes, last-write-wins merge, push outbox.
+// Sync engine: pull server changes, last-write-wins merge, push the outbox.
+// The server is the shared copy (budget.db). IndexedDB stays the local cache.
 import {
+  getDb,
   getOutbox,
   getSetting,
   IdbRepository,
+  incrementOutboxRetries,
   markOutboxSynced,
   setSetting,
   type EntityName
 } from './indexeddb';
+import type { Change, OutboxEntry } from './repository';
+import { NetworkError } from './api';
+import { HttpSyncClient } from './http-sync';
 import { isSampleActive } from '$lib/sample/sample-data';
-import {
-  createSpreadsheet,
-  readAllTabs,
-  readTab,
-  upsertRows,
-  type TabData,
-  type TabName
-} from './google-sheets';
+import { getDeviceId } from '$lib/utils/date';
 
-export const SHEET_ID_KEY = 'google_sheet_id';
 export const LAST_SYNC_KEY = 'last_synced_at';
-
-const ENTITY_TO_TAB: Record<EntityName, TabName> = {
-  accounts: 'Accounts',
-  categories: 'Categories',
-  groups: 'Groups',
-  transactions: 'Transactions',
-  month_budgets: 'MonthBudgets',
-  income_plan: 'IncomePlan',
-  goals: 'Goals',
-  subscriptions: 'Subscriptions',
-  scheduled: 'RepeatRules',
-  rules: 'Rules',
-  tags: 'Tags',
-  payees: 'Payees'
-};
+/** Set once the first run has queued every local row for the server. */
+export const FIRST_PUSH_KEY = 'first_push_queued';
+/** A push is dropped after this many rejected tries (plan section 6). */
+export const MAX_RETRIES = 5;
+const EPOCH = new Date(0).toISOString();
 
 const SYNCABLE: EntityName[] = [
   'accounts',
@@ -50,63 +38,48 @@ const SYNCABLE: EntityName[] = [
   'payees'
 ];
 
-/** Sheets client interface — the real one calls the API; tests inject a mock. */
-export interface SheetsClient {
-  readAllTabs(spreadsheetId: string): Promise<Record<TabName, TabData>>;
-  readTab(spreadsheetId: string, tab: TabName): Promise<TabData>;
-  upsertRows(
-    spreadsheetId: string,
-    tab: TabName,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    entities: Array<Record<string, any>>,
-    idToRow: Map<string, number>
-  ): Promise<{ updated: number; appended: number }>;
+export interface PullPage {
+  changes: Change[];
+  next_cursor: string | null;
+  server_time: string;
 }
 
-const defaultClient: SheetsClient = { readAllTabs, readTab, upsertRows };
+export interface PushResult {
+  entity: string | null;
+  id: string | null;
+  status: 'applied' | 'skipped' | 'invalid';
+  reason?: string;
+}
+
+export interface PushPage {
+  /** Same order as the `changes` that were sent. */
+  results: PushResult[];
+  server_time: string | null;
+}
+
+/** Server client interface. The real one calls /api; tests inject a mock. */
+export interface SyncClient {
+  /** One page. Call again with `next_cursor` until it is null. */
+  pull(since: string, cursor?: string | null): Promise<PullPage>;
+  /** Sends every change in order. The client splits big lists into batches. */
+  push(deviceId: string, changes: Change[]): Promise<PushPage>;
+}
+
+const defaultClient: SyncClient = new HttpSyncClient();
+
+/** 'synced' = ran. 'offline' = server not reachable. 'sample' = sample data is loaded, nothing sent. */
+export type SyncOutcome = 'synced' | 'offline' | 'sample';
 
 export interface SyncResult {
+  outcome: SyncOutcome;
   pulled: number;
   pushed: number;
   conflicts: Array<{ entity: string; id: string; kept: 'local' | 'remote' }>;
+  /** Changes the server rejected too many times. They are removed from the outbox. */
+  dropped: Array<{ entity: string; id: string; reason: string }>;
 }
 
-export async function getSpreadsheetId(): Promise<string | null> {
-  return getSetting(SHEET_ID_KEY);
-}
-
-/** First-run: create the spreadsheet, write headers, save id, push all local data. */
-export async function connectSpreadsheet(): Promise<string> {
-  // Test mode data must never reach a Google Sheet.
-  if (await isSampleActive()) throw new Error('Sample data is loaded. Clear it before connecting Google Sheets.');
-  const id = await createSpreadsheet();
-  await setSetting(SHEET_ID_KEY, id);
-  await setSetting(LAST_SYNC_KEY, new Date(0).toISOString());
-  await pushAllLocal(id);
-  return id;
-}
-
-/**
- * First-run push: one batch read builds every id→row map; the maps are then
- * reused for each tab's upsert (no per-entity re-reads).
- */
-export async function pushAllLocal(spreadsheetId: string, client: SheetsClient = defaultClient): Promise<void> {
-  const remote = await client.readAllTabs(spreadsheetId);
-  for (const entityName of SYNCABLE) {
-    const repo = new IdbRepository(entityName);
-    const rows = await repo.getSince(new Date(0).toISOString());
-    if (rows.length === 0) continue;
-    const tab = ENTITY_TO_TAB[entityName];
-    const { idToRow } = remote[tab] ?? { idToRow: new Map<string, number>() };
-    await client.upsertRows(spreadsheetId, tab, rows, idToRow);
-  }
-}
-
-type Row = Record<string, unknown> & {
-  id?: string;
-  updated_at?: string;
-  deleted_at?: string | null;
-};
+type Row = { id: string; updated_at: string; deleted_at?: string | null; [key: string]: unknown };
 
 function isNewer(remote: Row, local: Row | null): boolean {
   if (!local) return true;
@@ -115,70 +88,141 @@ function isNewer(remote: Row, local: Row | null): boolean {
   return r > l; // tie → local wins
 }
 
-/** One sync pass: pull, LWW merge, push outbox. */
+/** When was the last successful pull? Null before the first sync. */
+export async function getLastSyncedAt(): Promise<string | null> {
+  const value = await getSetting(LAST_SYNC_KEY);
+  return value && value !== EPOCH ? value : null;
+}
+
+/** Applies one server change to IndexedDB. Never queues an outbox entry. */
+type ConflictListener = (c: SyncResult['conflicts'][number]) => void;
+
+async function mergeChange(
+  change: Change,
+  lastSynced: string,
+  result: SyncResult,
+  onConflict?: ConflictListener
+): Promise<void> {
+  if (!SYNCABLE.includes(change.entity as EntityName)) return;
+  const entityName = change.entity as EntityName;
+  const row = change.data as Row;
+  if (!row?.id) return;
+
+  const repo = new IdbRepository<Row>(entityName);
+  const local = await repo.getRaw(row.id);
+  if (local?.deleted_at && !row.deleted_at && String(row.updated_at) > lastSynced) {
+    // Local delete vs newer remote update: remote wins, and tell the user.
+    await repo.applyRemote({ ...row, deleted_at: null });
+    const conflict = { entity: entityName, id: row.id, kept: 'remote' as const };
+    result.conflicts.push(conflict);
+    onConflict?.(conflict);
+    return;
+  }
+  if (!local || isNewer(row, local)) {
+    await repo.applyRemote(row);
+    result.pulled++;
+  } else if (row.deleted_at && !local.deleted_at) {
+    await repo.applyRemote(row);
+    result.pulled++;
+  }
+}
+
+/**
+ * First run only: queue every local row (deleted ones too) in the outbox, so the
+ * data that already exists in this browser reaches the server once.
+ * The flag and the queue are written in one transaction.
+ */
+async function queueFirstPush(): Promise<void> {
+  if ((await getSetting(FIRST_PUSH_KEY)) === '1') return;
+
+  const rows: Array<{ entity: EntityName; row: Row }> = [];
+  for (const entity of SYNCABLE) {
+    for (const row of await new IdbRepository<Row>(entity).getSince(EPOCH)) rows.push({ entity, row });
+  }
+
+  const db = await getDb();
+  const tx = db.transaction(['outbox', 'settings'], 'readwrite');
+  const now = new Date().toISOString();
+  for (const { entity, row } of rows) {
+    const entry: OutboxEntry = {
+      id: crypto.randomUUID(),
+      entity,
+      operation: row.deleted_at ? 'delete' : 'upsert',
+      payload: row,
+      created_at: now,
+      retries: 0,
+      synced: false
+    };
+    await tx.objectStore('outbox').put(entry);
+  }
+  await tx.objectStore('settings').put({ key: FIRST_PUSH_KEY, value: '1', updated_at: now });
+  await tx.done;
+}
+
+/**
+ * One sync pass: pull and merge, then push the outbox.
+ * Never throws for "no server" or "sample data": it returns an outcome instead.
+ * Other server errors (ApiError) are thrown so the caller can show the message.
+ */
 export async function syncNow(
-  onConflict?: (c: SyncResult['conflicts'][number]) => void,
-  client: SheetsClient = defaultClient
+  onConflict?: ConflictListener,
+  client: SyncClient = defaultClient
 ): Promise<SyncResult> {
-  const spreadsheetId = await getSpreadsheetId();
-  if (!spreadsheetId) throw new Error('Not connected');
-  if (await isSampleActive()) throw new Error('Sample data is loaded. Clear it before syncing.');
+  const result: SyncResult = { outcome: 'synced', pulled: 0, pushed: 0, conflicts: [], dropped: [] };
+  if (await isSampleActive()) return { ...result, outcome: 'sample' };
 
-  const lastSynced = (await getSetting(LAST_SYNC_KEY)) ?? new Date(0).toISOString();
-  const result: SyncResult = { pulled: 0, pushed: 0, conflicts: [] };
-
-  // One batch read per sync — the id→row maps are reused for the push below.
-  const remote = await client.readAllTabs(spreadsheetId);
-
-  for (const entityName of SYNCABLE) {
-    const repo = new IdbRepository(entityName);
-    const tab = ENTITY_TO_TAB[entityName];
-    const remoteRows = remote[tab]?.rows ?? [];
-    for (const { entity } of remoteRows) {
-      const row = entity as Row;
-      if (!row.id) continue;
-      const local = await repo.getRaw(row.id);
-      if (local?.deleted_at && !row.deleted_at && String(row.updated_at) > lastSynced) {
-        // Local delete vs newer remote update: remote wins, toast.
-        await repo.applyRemote({ ...row, deleted_at: null } as never);
-        result.conflicts.push({ entity: entityName, id: row.id, kept: 'remote' });
-        onConflict?.({ entity: entityName, id: row.id, kept: 'remote' });
-        continue;
+  const lastSynced = (await getSetting(LAST_SYNC_KEY)) ?? EPOCH;
+  try {
+    // Pull every page. The first page's server_time becomes the new last sync time.
+    let cursor: string | null = null;
+    let serverTime: string | null = null;
+    do {
+      const page: PullPage = await client.pull(lastSynced, cursor);
+      serverTime ??= page.server_time;
+      for (const change of page.changes) {
+        await mergeChange(change, lastSynced, result, onConflict);
       }
-      if (!local || isNewer(row, local)) {
-        await repo.applyRemote(row as never);
-        result.pulled++;
-      } else if (row.deleted_at && !local.deleted_at) {
-        await repo.applyRemote(row as never);
-        result.pulled++;
-      }
-    }
-  }
+      cursor = page.next_cursor;
+    } while (cursor);
+    await setSetting(LAST_SYNC_KEY, serverTime ?? new Date().toISOString());
 
-  // Push the outbox in order, reusing the pull's id→row maps.
-  const outbox = await getOutbox();
-  const byTab = new Map<TabName, Row[]>();
-  for (const entry of outbox) {
-    const tab = ENTITY_TO_TAB[entry.entity as EntityName];
-    if (!tab) continue;
-    const list = byTab.get(tab) ?? [];
-    list.push(entry.payload as Row);
-    byTab.set(tab, list);
-  }
-  for (const [tab, rows] of byTab) {
-    const { appended } = await client.upsertRows(
-      spreadsheetId,
-      tab,
-      rows,
-      remote[tab].idToRow
-    );
-    result.pushed += rows.length;
-    // Appends (and soft-deleted new rows) change the row layout: rebuild the map.
-    if (appended > 0) {
-      remote[tab] = await client.readTab(spreadsheetId, tab);
+    await queueFirstPush();
+
+    // Push the outbox in order. Only applied or skipped entries leave the outbox.
+    const outbox = await getOutbox();
+    if (outbox.length > 0) {
+      const changes: Change[] = outbox.map((entry) => ({
+        entity: entry.entity,
+        id: String(entry.payload.id),
+        operation: entry.operation,
+        data: entry.payload,
+        updated_at: String(entry.payload.updated_at)
+      }));
+      const page = await client.push(getDeviceId(), changes);
+
+      const done: string[] = [];
+      for (const [index, entry] of outbox.entries()) {
+        const outcome = page.results[index];
+        if (!outcome) continue;
+        if (outcome.status === 'applied' || outcome.status === 'skipped') {
+          done.push(entry.id);
+          result.pushed++;
+        } else if (entry.retries + 1 >= MAX_RETRIES) {
+          done.push(entry.id);
+          result.dropped.push({
+            entity: entry.entity,
+            id: String(entry.payload.id),
+            reason: outcome.reason ?? 'The server rejected this change.'
+          });
+        } else {
+          await incrementOutboxRetries([entry.id]);
+        }
+      }
+      await markOutboxSynced(done);
     }
+  } catch (err) {
+    if (err instanceof NetworkError) return { ...result, outcome: 'offline' };
+    throw err;
   }
-  await markOutboxSynced(outbox.map((e) => e.id));
-  await setSetting(LAST_SYNC_KEY, new Date().toISOString());
   return result;
 }

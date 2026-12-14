@@ -1,6 +1,6 @@
 # Self-hosting with Docker Compose. See docs/self-hosting.md.
-#   GOOGLE_CLIENT_ID=your-id.apps.googleusercontent.com docker compose up -d
-# Open http://localhost:8080 (sign-in needs https:// or http://localhost).
+#   docker compose up -d
+# Open http://127.0.0.1:8080 on the same machine.
 services:
   ynbb:
     # Local build uses the repo source. To use the prebuilt ghcr image instead,
@@ -8,7 +8,14 @@ services:
     build: .
     container_name: ynbb
     ports:
-      - "8080:8080"
+      # Keep 127.0.0.1 here. Do not publish the port to your network:
+      # there is no login yet, so anyone who can reach it can read and change your budget.
+      - "127.0.0.1:8080:8080"
     environment:
-      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      APP_SECRET: ${APP_SECRET:-}
+    volumes:
+      - ynbb-data:/data
     restart: unless-stopped
+
+volumes:
+  ynbb-data:

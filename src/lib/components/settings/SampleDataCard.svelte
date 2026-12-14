@@ -36,10 +36,10 @@
 <Card>
   <h2>Test mode</h2>
   <p class="muted">
-    Load a realistic demo budget (three accounts, ten categories, transactions with a split, a transfer and a card payment, two goals) to try every feature. Nothing is sent to Google while sample data is loaded.
+    Load a realistic demo budget (three accounts, ten categories, transactions with a split, a transfer and a card payment, two goals) to try every feature. Nothing is sent to your server while sample data is loaded.
   </p>
   {#if sampleStore.active}
-    <p class="note">Sample data is loaded. Google Sheets connect and sync are paused until you clear it.</p>
+    <p class="note">Sample data is loaded. Sync is paused until you clear it.</p>
     <Button variant="danger" onclick={() => void clear()} disabled={working}>Clear sample data</Button>
   {:else}
     <Button variant="secondary" onclick={() => void load()} disabled={working}>Try with sample data</Button>

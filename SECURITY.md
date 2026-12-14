@@ -21,14 +21,17 @@ We will reply as soon as we can, confirm the problem, and agree on a fix and a d
 In scope:
 
 - The web app in this repository.
-- The Docker image and its nginx configuration.
-- Handling of Google sign-in tokens and the Google Sheet data.
+- The Docker image and its configuration.
+- Handling of the SQLite database file.
 
 Out of scope:
 
-- Problems in Google's own services.
-- Problems caused by a misconfigured Google OAuth client, such as an origin you did not intend to allow.
-- Your own copy of the app, unless the problem also exists in this repository.
+- Problems in your own copy of the app, unless the problem also exists in this repository.
+
+## Known limits
+
+- The server has no login yet. Keep it on `127.0.0.1` (the default). Do not publish its port to your network.
+- `AUTH_REQUIRED=true` makes the server refuse to start until login is built.
 
 ## Supported versions
 

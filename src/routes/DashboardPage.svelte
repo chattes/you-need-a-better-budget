@@ -11,6 +11,8 @@
   import Donut, { type Segment } from '$lib/components/ui/Donut.svelte';
   import MonthSwitcher from '$lib/components/ui/MonthSwitcher.svelte';
   import OnboardingCard from '$lib/components/layout/OnboardingCard.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
+  import { sampleStore } from '$lib/stores/sample.svelte';
   import Dialog from '$lib/components/ui/Dialog.svelte';
   import type { Category } from '$lib/domain/types';
 
@@ -130,6 +132,21 @@
     ).length
   );
   const extra = $derived(received - planned);
+
+  // Empty budget: no accounts and no transactions yet. Shows the sample-data button even after onboarding is dismissed.
+  const isEmpty = $derived(
+    accountsStore.accounts.length === 0 && transactionsStore.transactions.length === 0 && !sampleStore.active
+  );
+  let sampleMessage = $state('');
+
+  async function startSample() {
+    sampleMessage = '';
+    try {
+      await sampleStore.load();
+    } catch (e) {
+      sampleMessage = e instanceof Error ? e.message : 'Could not load sample data.';
+    }
+  }
 </script>
 
 <header class="page-header">
@@ -138,6 +155,19 @@
 </header>
 
 <OnboardingCard />
+
+{#if isEmpty}
+  <section class="card empty" aria-label="Empty budget">
+    <h2>Nothing here yet</h2>
+    <p class="muted">
+      <a href="#/settings">Add an account</a> to start, or try the app with a demo budget first.
+    </p>
+    <div class="empty-actions">
+      <Button variant="secondary" onclick={() => void startSample()}>Try with sample data</Button>
+    </div>
+    {#if sampleMessage}<p class="muted" role="status">{sampleMessage}</p>{/if}
+  </section>
+{/if}
 
 <section class="stat-cards" aria-label="Summary">
   <article class="stat">
@@ -310,6 +340,12 @@
   h2 {
     font-size: var(--font-size-base);
     margin: 0 0 var(--space-3);
+  }
+  .empty {
+    margin-bottom: var(--space-6);
+  }
+  .empty-actions {
+    margin-top: var(--space-2);
   }
   .stat-cards {
     display: grid;

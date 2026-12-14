@@ -23,16 +23,10 @@
     </ul>
     <p>None of this is sent to us. It is needed to run the app.</p>
 
-    <h2>Google sign-in</h2>
-    <p>
-      When you sign in with Google, Google may set its own cookies on Google's sites. Google's cookie
-      policy covers those.
-    </p>
-
     <h2>Clearing it</h2>
     <p>
       Clear this site's data in your browser settings to remove everything the app stores on your device.
-      Your Google Sheet is not affected by that.
+      Your budget file on the server is not affected by that.
     </p>
   </article>
 </PublicLayout>

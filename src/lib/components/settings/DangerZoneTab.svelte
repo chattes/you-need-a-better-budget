@@ -30,7 +30,7 @@
       <h3>Clear local data</h3>
       <p class="muted">
         Deletes every account, category, transaction and setting stored in this browser.
-        Data already synced to your Google Sheet is not touched. This cannot be undone.
+        Data already saved on your server is not touched. This cannot be undone.
       </p>
     </div>
     <Button variant="danger" onclick={() => { confirmOpen = true; confirmText = ''; error = ''; }}>

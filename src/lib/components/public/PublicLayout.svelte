@@ -15,7 +15,6 @@
       <nav class="pub-links" aria-label="Public">
         <a href="#/privacy">Privacy</a>
         <a href="#/cookies">Cookies</a>
-        <a class="pub-cta" href="#/sign-in">Sign in</a>
       </nav>
     </div>
   </header>
@@ -26,7 +25,7 @@
 
   <footer class="pub-footer">
     <div class="container">
-      <p>You Need a Better Budget is free and MIT licensed. Your data lives in your own Google Sheet.</p>
+      <p>You Need a Better Budget is free and MIT licensed. Your data stays on your computer and your own server.</p>
       <nav aria-label="Legal">
         <a href="#/privacy">Privacy</a>
         <a href="#/cookies">Cookies</a>
