@@ -7,6 +7,7 @@ import { getLlmConfig } from './llm/config.ts';
 import { llmRoutes } from './llm/routes.ts';
 import { importRoutes } from './import/routes.ts';
 import { readCaps, type ImportCaps } from './import/caps.ts';
+import { DEFAULT_ROW_LIMITS, type RowLimits } from './import/pipeline.ts';
 import type { ChatProvider, FetchLike, ProviderSettings } from './llm/providers.ts';
 import { settingsRoutes } from './settings/routes.ts';
 import { securityHeaders, staticHandler } from './static.ts';
@@ -29,6 +30,8 @@ export interface AppDeps {
   llmProviderFactory?: (settings: ProviderSettings) => ChatProvider;
   /** AI token caps for statement import. Defaults to the env values (IMPORT_AI_*, AI_DAILY_TOKEN_CAP). */
   importCaps?: ImportCaps;
+  /** Row caps for statement import uploads. Defaults to 50,000 per file and 100,000 per batch. Tests lower them. */
+  importLimits?: RowLimits;
 }
 
 /** Builds the Hono app without listening on a port. Tests call app.request() directly. */
@@ -74,6 +77,7 @@ export function createApp(deps: AppDeps): Hono {
       kek: deps.kek,
       now: deps.now ?? (() => new Date()),
       caps: deps.importCaps ?? readCaps(),
+      limits: deps.importLimits ?? DEFAULT_ROW_LIMITS,
       fetch: deps.llmFetch,
       providerFactory: deps.llmProviderFactory,
     }),

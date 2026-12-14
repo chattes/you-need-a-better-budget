@@ -5,7 +5,6 @@
   import { budgetStore } from '$lib/stores/budget.svelte';
   import TransactionRow from '$lib/components/transactions/TransactionRow.svelte';
   import AddTransactionDialog from '$lib/components/transactions/AddTransactionDialog.svelte';
-  import ImportPreview from '$lib/components/transactions/ImportPreview.svelte';
   import MonthSwitcher from '$lib/components/ui/MonthSwitcher.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import { monthRange, formatMonth } from '$lib/utils/date';
@@ -21,7 +20,6 @@
   let kind = $state<Kind>('all');
   let search = $state('');
   let addOpen = $state(false);
-  let importOpen = $state(false);
   let menuOpen = $state(false);
 
   const month = $derived(budgetStore.month);
@@ -88,7 +86,7 @@
   <h1>Activity</h1>
   <div class="header-right">
     <MonthSwitcher />
-    <Button variant="secondary" onclick={() => (importOpen = true)}><Upload size={16} /> Import</Button>
+    <a class="import-link" href="#/import"><Upload size={16} /> Import statements</a>
     <Button onclick={() => (addOpen = true)}><Plus size={16} /> Add Transaction</Button>
     <div class="menu-wrap">
       <button class="icon-btn" aria-label="More actions" aria-expanded={menuOpen} onclick={() => (menuOpen = !menuOpen)}>
@@ -153,7 +151,6 @@
 {/if}
 
 <AddTransactionDialog open={addOpen} onclose={() => (addOpen = false)} />
-<ImportPreview open={importOpen} onclose={() => (importOpen = false)} />
 
 <style>
   .page-header {
@@ -166,6 +163,20 @@
   }
   h1 {
     margin: 0;
+  }
+  .import-link {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    background: var(--color-surface);
+    color: var(--color-text);
+    padding: var(--space-2) var(--space-4);
+    min-height: 36px;
+    font-size: var(--font-size-sm);
+    font-weight: 500;
+    text-decoration: none;
   }
   .header-right {
     display: flex;

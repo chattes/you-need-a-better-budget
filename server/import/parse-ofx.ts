@@ -59,6 +59,16 @@ export function parseOfxStatement(text: string): ParseResult {
   return withDropNote(parseOfxInner(text));
 }
 
+/**
+ * One statement (STMTRS for a bank, CCSTMTRS for a card) of the file, with its account and its transaction list.
+ * OFX files can hold several statements, so each one is read on its own.
+ */
+function statementSegments(text: string): string[] {
+  const opens = [...text.matchAll(/<(?:CC)?STMTRS>/gi)];
+  if (opens.length === 0) return [text];
+  return opens.map((m, i) => text.slice(m.index ?? 0, i + 1 < opens.length ? (opens[i + 1]!.index ?? text.length) : text.length));
+}
+
 function parseOfxInner(text: string): ParseResult {
   const result = emptyResult();
   if (!/<OFX>/i.test(text)) {
@@ -66,42 +76,52 @@ function parseOfxInner(text: string): ParseResult {
     return result;
   }
 
-  // Account: the first BANKACCTFROM or CCACCTFROM block.
-  const acctBlock = section(text, 'BANKACCTFROM') ?? section(text, 'CCACCTFROM') ?? '';
-  const acctId = leaves(acctBlock).get('ACCTID') ?? '';
-  const last4 = acctId.replace(/\D/g, '').slice(-4);
-  const hint: AccountHint | null = acctId ? (last4 ? { acctId, last4 } : { acctId }) : null;
-  result.account = hint;
-
-  const list = section(text, 'BANKTRANLIST') ?? section(text, 'CCTRANLIST') ?? text;
-  const listHead = leaves(list.split(/<STMTTRN>/i)[0] ?? '');
-  const dtStart = parseOfxDate(listHead.get('DTSTART'));
-  const dtEnd = parseOfxDate(listHead.get('DTEND'));
-
-  // Each STMTTRN block runs until the next STMTTRN, the matching close, or the end of the list.
-  const blocks = list.split(/<STMTTRN>/i).slice(1).map((b) => b.split(/<\/STMTTRN>/i)[0] ?? '');
   const rows: ParsedRow[] = [];
-  for (const block of blocks) {
-    const v = leaves(block);
-    const date = parseOfxDate(v.get('DTPOSTED'));
-    if (!date) {
-      countDrop(result, 'no_date');
-      continue;
+  let blockCount = 0;
+  let dtStart: string | null = null;
+  let dtEnd: string | null = null;
+  for (const segment of statementSegments(text)) {
+    // Account for this statement: BANKACCTFROM (bank) or CCACCTFROM (card).
+    const acctBlock = section(segment, 'BANKACCTFROM') ?? section(segment, 'CCACCTFROM') ?? '';
+    const acctId = leaves(acctBlock).get('ACCTID') ?? '';
+    const last4 = acctId.replace(/\D/g, '').slice(-4);
+    const hint: AccountHint | null = acctId ? (last4 ? { acctId, last4 } : { acctId }) : null;
+    if (hint) result.accounts.push(hint);
+    if (!result.account) result.account = hint;
+
+    // Transactions: BANKTRANLIST or CCTRANLIST. A segment without a list counts as the whole text.
+    const list = section(segment, 'BANKTRANLIST') ?? section(segment, 'CCTRANLIST') ?? segment;
+    const listHead = leaves(list.split(/<STMTTRN>/i)[0] ?? '');
+    const start = parseOfxDate(listHead.get('DTSTART'));
+    const end = parseOfxDate(listHead.get('DTEND'));
+    if (start && (!dtStart || start < dtStart)) dtStart = start;
+    if (end && (!dtEnd || end > dtEnd)) dtEnd = end;
+
+    // Each STMTTRN block runs until the next STMTTRN, the matching close, or the end of the list.
+    const blocks = list.split(/<STMTTRN>/i).slice(1).map((b) => b.split(/<\/STMTTRN>/i)[0] ?? '');
+    blockCount += blocks.length;
+    for (const block of blocks) {
+      const v = leaves(block);
+      const date = parseOfxDate(v.get('DTPOSTED'));
+      if (!date) {
+        countDrop(result, 'no_date');
+        continue;
+      }
+      const amount = parseAmountToCents((v.get('TRNAMT') ?? '').replace(/,(?=\d+$)/, '.'));
+      if (amount === null) {
+        countDrop(result, 'no_amount');
+        continue;
+      }
+      const name = v.get('NAME') ?? '';
+      const memo = v.get('MEMO') ?? '';
+      const description = name && memo && memo !== name ? `${name} ${memo}` : name || memo;
+      const fitid = v.get('FITID') || null;
+      rows.push({ date, amountCents: amount, description, fitid, accountHint: hint });
     }
-    const amount = parseAmountToCents((v.get('TRNAMT') ?? '').replace(/,(?=\d+$)/, '.'));
-    if (amount === null) {
-      countDrop(result, 'no_amount');
-      continue;
-    }
-    const name = v.get('NAME') ?? '';
-    const memo = v.get('MEMO') ?? '';
-    const description = name && memo && memo !== name ? `${name} ${memo}` : name || memo;
-    const fitid = v.get('FITID') || null;
-    rows.push({ date, amountCents: amount, description, fitid, accountHint: hint });
   }
 
   result.rows = rows;
   result.period = dtStart && dtEnd ? { start: dtStart, end: dtEnd } : periodOf(rows);
-  if (rows.length === 0 && blocks.length === 0) result.warnings.push('No transactions (STMTTRN) were found.');
+  if (rows.length === 0 && blockCount === 0) result.warnings.push('No transactions (STMTTRN) were found.');
   return result;
 }

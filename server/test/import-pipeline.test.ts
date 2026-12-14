@@ -279,7 +279,9 @@ describe('categorise: rules first, then AI', () => {
     expect(rows[0]!.proposal).toMatchObject({ type: 'expense', category_id: null, confidence: 0.4 });
     expect(rows[2]!.proposal).toMatchObject({ type: 'expense', category_id: null, confidence: 0.4 });
     // The injected row is only changed by its own decision, and unknown flags are dropped.
-    expect(rows[1]!.proposal).toMatchObject({ type: 'income', category_id: GROCERIES, flags: [] });
+    // Behaviour change (VERIFY_c1 item 4): the row is -99.00, so the AI's "income" is corrected to expense, with a warning.
+    expect(rows[1]!.proposal).toMatchObject({ type: 'expense', category_id: GROCERIES, flags: [] });
+    expect(String(rows[1]!.proposal.warnings)).toContain('type_sign_mismatch');
     expect(mock.log.requests[0]!.system).toContain('UNTRUSTED DATA');
   });
 

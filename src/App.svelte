@@ -52,6 +52,8 @@
     '/goals': GoalsPage,
     '/accounts/:id': AccountRegisterPage,
     '/subscriptions': SubscriptionsPage,
+    // Lazy-loaded: the import wizard is only needed on this page.
+    '/import': wrap({ asyncComponent: () => import('./routes/ImportPage.svelte') }),
     // Lazy-loaded: keeps Chart.js out of the initial bundle.
     '/reports': wrap({ asyncComponent: () => import('./routes/ReportsPage.svelte') }),
     '/net-worth': wrap({ asyncComponent: () => import('./routes/NetWorthPage.svelte') }),

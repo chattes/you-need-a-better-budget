@@ -25,9 +25,16 @@
   <div class="row">
     <div>
       <h3>Import</h3>
-      <p class="muted">Import a CSV in the same format as the export. You see a preview first, and duplicates are skipped.</p>
+      <p class="muted">Add bank or card statements (CSV, OFX, QFX or PDF). You check every row before it is added. Duplicates are skipped.</p>
     </div>
-    <Button variant="secondary" onclick={() => (importOpen = true)}>Import CSV</Button>
+    <a class="import-link" href="#/import">Import statements</a>
+  </div>
+  <div class="row">
+    <div>
+      <h3>Old CSV import</h3>
+      <p class="muted">Import a file from Export CSV. It also creates any missing categories and groups from the file.</p>
+    </div>
+    <Button variant="secondary" onclick={() => (importOpen = true)}>Import export file</Button>
   </div>
   <div class="row">
     <div>
@@ -65,5 +72,18 @@
   .muted {
     color: var(--color-text-secondary);
     margin: 0;
+  }
+  .import-link {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    background: var(--color-surface);
+    color: var(--color-text);
+    padding: var(--space-2) var(--space-4);
+    min-height: 36px;
+    font-size: var(--font-size-sm);
+    font-weight: 500;
+    text-decoration: none;
   }
 </style>

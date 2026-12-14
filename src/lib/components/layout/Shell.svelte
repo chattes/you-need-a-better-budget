@@ -22,6 +22,7 @@
     Landmark,
     ChartColumn,
     Repeat,
+    Upload,
     Settings,
     MoreHorizontal,
     Plus,
@@ -41,7 +42,8 @@
       items: [
         { href: '#/', label: 'Dashboard', icon: LayoutDashboard },
         { href: '#/transactions', label: 'Activity', icon: ArrowLeftRight },
-        { href: '#/budget', label: 'Budget', icon: Wallet }
+        { href: '#/budget', label: 'Budget', icon: Wallet },
+        { href: '#/import', label: 'Import', icon: Upload }
       ]
     },
     {

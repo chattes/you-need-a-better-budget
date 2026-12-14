@@ -6,6 +6,7 @@ import { matchRule } from '../../shared/rule-match.ts';
 import { askAi, extractJson, type AiReply } from './ai.ts';
 import { addDailyUsed, dailyUsed, dayKey, type ImportCaps } from './caps.ts';
 import { pairTransfers, type TransferCandidate } from './transfers.ts';
+import { applyTypeCheck } from './type-rules.ts';
 import type { ChatProvider } from '../llm/providers.ts';
 
 export const AI_BATCH_ROWS = 40;
@@ -43,6 +44,9 @@ export interface Proposal {
   confidence: number;
   rule_id?: string;
   transfer_row_id?: string;
+  /** Set when a person must check this row before it is trusted (for example a PDF total with the sign flipped). */
+  needs_review?: boolean;
+  warnings?: string[];
   [key: string]: unknown;
 }
 
@@ -137,12 +141,21 @@ function accountNames(db: DatabaseSync): Map<string, string> {
   return map;
 }
 
-function setDecision(db: DatabaseSync, rowId: string, decidedBy: string, proposal: Proposal): void {
-  db.prepare('UPDATE import_rows SET decided_by = ?, proposal_json = ? WHERE id = ?').run(
+/**
+ * Writes a decision for one row. Keeps the staged fields (account name, legacy key, flags the decision
+ * does not set). Never touches a row the user decided (decided_by 'user').
+ */
+function setDecision(db: DatabaseSync, row: StagedRow, decidedBy: string, decision: Partial<Proposal>): void {
+  const merged = { ...(JSON.parse(row.proposal_json || '{}') as Record<string, unknown>), ...decision };
+  db.prepare("UPDATE import_rows SET decided_by = ?, proposal_json = ? WHERE id = ? AND decided_by <> 'user'").run(
     decidedBy,
-    JSON.stringify(proposal),
-    rowId,
+    JSON.stringify(merged),
+    row.id,
   );
+}
+
+function needsReviewFlag(proposalJson: string): boolean {
+  return (JSON.parse(proposalJson || '{}') as { needs_review?: unknown }).needs_review === true;
 }
 
 /** Reads a model reply for one AI batch. Null when the reply is not a valid array. */
@@ -173,7 +186,13 @@ export async function categorizeBatch(opts: CategorizeOptions): Promise<Categori
        FROM import_rows WHERE batch_id = ? ORDER BY row_no`,
     )
     .all(batchId) as unknown as StagedRow[];
-  const open = rows.filter((r) => !r.is_duplicate && r.status === 'pending' && r.decided_by === 'none');
+  // Rows that need a person first (needs_review) are left for the user: no rule and no AI decision.
+  const open = rows.filter((r) => !r.is_duplicate && r.status === 'pending' && r.decided_by === 'none' && !needsReviewFlag(r.proposal_json));
+
+  // Status moves to categorizing only from a state that may be categorised. The final step is compare-and-set.
+  db.prepare(
+    "UPDATE import_batches SET status = 'categorizing', updated_at = ? WHERE id = ? AND status IN ('parsed', 'ready', 'categorizing')",
+  ).run(opts.now.toISOString(), batchId);
 
   // Stage 6: rules, no AI.
   let rulesDone = 0;
@@ -181,7 +200,7 @@ export async function categorizeBatch(opts: CategorizeOptions): Promise<Categori
   for (const row of open) {
     const rule = matchRule(row.payee_clean, rules);
     if (rule) {
-      setDecision(db, row.id, 'rule', {
+      setDecision(db, row, 'rule', {
         type: typeOf(row.amount_cents),
         category_id: rule.category_id,
         tags: [],
@@ -252,13 +271,13 @@ export async function categorizeBatch(opts: CategorizeOptions): Promise<Categori
           const categoryId = d.category_id && catIds.has(d.category_id) ? d.category_id : null;
           const type = transfer ? 'transfer' : (d.type ?? typeOf(row.amount_cents));
           const confidence = Math.min(1, Math.max(0, d.confidence ?? 0.5));
-          setDecision(db, row.id, 'ai', {
-            type,
-            category_id: transfer ? null : categoryId,
-            tags: [],
-            flags,
-            confidence,
-          });
+          // Type must match the sign (VERIFY_c1 item 4). Card payments wait for the pairing step below.
+          const checked = applyTypeCheck(
+            { type, category_id: transfer ? null : categoryId, tags: [], flags, confidence } as Proposal,
+            row.amount_cents,
+            true,
+          );
+          setDecision(db, row, 'ai', checked);
         });
         processed += chunk.length;
       }
@@ -275,7 +294,7 @@ export async function categorizeBatch(opts: CategorizeOptions): Promise<Categori
   // Stage 8: flagged transfers and pairs. Suggestions only; the user confirms on Review.
   const all = db
     .prepare(
-      `SELECT id, date, amount_cents, account_id, is_duplicate, status, proposal_json FROM import_rows WHERE batch_id = ?`,
+      `SELECT id, date, amount_cents, account_id, is_duplicate, status, decided_by, proposal_json FROM import_rows WHERE batch_id = ?`,
     )
     .all(batchId);
   const candidates: TransferCandidate[] = [];
@@ -290,12 +309,13 @@ export async function categorizeBatch(opts: CategorizeOptions): Promise<Categori
       amountCents: Number(r.amount_cents),
       accountId: r.account_id === null ? null : String(r.account_id),
       flagged: flagged && r.status === 'pending',
-      duplicate: Number(r.is_duplicate) === 1,
+      // Rows the user decided are not paired or changed here.
+      duplicate: Number(r.is_duplicate) === 1 || r.decided_by === 'user',
     });
   });
   for (const r of all) {
     const p = proposals.get(String(r.id));
-    if (p && p.flags.some((f) => TRANSFER_FLAGS.includes(f)) && Number(r.is_duplicate) === 0) p.type = 'transfer';
+    if (p && p.flags.some((f) => TRANSFER_FLAGS.includes(f)) && Number(r.is_duplicate) === 0 && r.decided_by !== 'user') p.type = 'transfer';
   }
   for (const [a, b] of pairTransfers(candidates)) {
     const ra = all[a];
@@ -312,12 +332,17 @@ export async function categorizeBatch(opts: CategorizeOptions): Promise<Categori
       pb.transfer_row_id = String(ra.id);
     }
   }
+  // Type and sign check after pairing (item 4). A paired card payment is a transfer. An unpaired one needs review.
   for (const r of all) {
     const p = proposals.get(String(r.id));
-    if (!p) continue;
-    if (p.type === 'transfer' && Number(r.is_duplicate) === 0 && (r.status === 'pending')) {
-      db.prepare('UPDATE import_rows SET proposal_json = ? WHERE id = ?').run(JSON.stringify(p), String(r.id));
-    }
+    if (!p || Number(r.is_duplicate) === 1 || r.status !== 'pending' || r.decided_by === 'user') continue;
+    const checked = applyTypeCheck(p, Number(r.amount_cents), p.transfer_row_id !== undefined);
+    const decidedBy = checked.needs_review === true ? 'none' : String(r.decided_by);
+    db.prepare("UPDATE import_rows SET proposal_json = ?, decided_by = ? WHERE id = ? AND decided_by <> 'user'").run(
+      JSON.stringify(checked),
+      decidedBy,
+      String(r.id),
+    );
   }
 
   // Totals for the batch.
@@ -331,12 +356,14 @@ export async function categorizeBatch(opts: CategorizeOptions): Promise<Categori
   for (const r of finalRows) {
     if (Number(r.is_duplicate) === 1 || r.status !== 'pending') continue;
     const p = parseProposal(String(r.proposal_json));
-    if (r.decided_by !== 'none' && p.confidence >= REVIEW_CONFIDENCE) ready++;
+    if (p.needs_review === true) needsReview++;
+    else if (r.decided_by !== 'none' && p.confidence >= REVIEW_CONFIDENCE) ready++;
     else needsReview++;
   }
 
+  // Compare-and-set: only a batch still in categorizing becomes ready. A batch committed or cancelled meanwhile stays as it is.
   db.prepare(
-    `UPDATE import_batches SET status = 'ready', ai_input_tokens = ?, ai_output_tokens = ?, updated_at = ? WHERE id = ?`,
+    `UPDATE import_batches SET status = 'ready', ai_input_tokens = ?, ai_output_tokens = ?, updated_at = ? WHERE id = ? AND status = 'categorizing'`,
   ).run(startIn + aiUsedIn, startOut + aiUsedOut, opts.now.toISOString(), batchId);
 
   const summary: CategorizeSummary = {

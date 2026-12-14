@@ -1,6 +1,7 @@
 import Papa from 'papaparse';
 import type { Account, Category, CategoryGroup, Transaction, TransactionType } from './types.ts';
 import { isSplitParent } from './splits.ts';
+import { parseAmountToCents } from './money-parse.ts';
 
 /**
  * CSV format (docs/study.md §7). Export and import use the same header row.
@@ -109,6 +110,9 @@ function normalizeDate(value: string): string | null {
 }
 
 function toCents(value: string): number | null {
+  // A cell with parentheses or a comma decimal ("(12.34)", "12,50") goes to the strict bank parser (review item 11).
+  // Other cells keep the old reading, which the app's own export always produces.
+  if (value.includes('(') || /\d,\d{1,2}(?!\d)/.test(value)) return parseAmountToCents(value);
   const cleaned = value.replace(/[^0-9.-]/g, '');
   if (cleaned === '' || cleaned === '-' || cleaned === '.') return null;
   const n = Number(cleaned);

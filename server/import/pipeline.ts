@@ -9,9 +9,29 @@ import { accountKeyOf, guessAccount, loadAccounts, overlappingBatches, type Acco
 import { baseKey, fitidKey, legacyKey, loadExisting, markDuplicates, occurrenceKey, type KeyedRow } from './dedupe.ts';
 import { parseCsvStatement } from './parse-csv.ts';
 import { parseOfxStatement } from './parse-ofx.ts';
-import { PDF_PROMPT_SYSTEM, extractPdfPages, parsePdfText } from './parse-pdf.ts';
+import { PDF_MAX_PAGES, PDF_PROMPT_SYSTEM, extractPdfPages, parsePdfText } from './parse-pdf.ts';
 import type { ChatProvider } from '../llm/providers.ts';
-import type { FileKind, ParseResult, ParsedRow, Period } from './types.ts';
+import type { AccountHint, FileKind, ParseResult, ParsedRow, Period } from './types.ts';
+
+/** Hard caps on rows (VERIFY_c1 item 12). Over the cap the upload is refused with 413 invalid_input. */
+export const MAX_ROWS_PER_FILE = 50_000;
+export const MAX_ROWS_PER_BATCH = 100_000;
+export const TOO_MANY_ROWS_MESSAGE = 'Too many rows. Split the file.';
+
+export interface RowLimits {
+  maxRowsPerFile: number;
+  maxRowsPerBatch: number;
+}
+
+export const DEFAULT_ROW_LIMITS: RowLimits = { maxRowsPerFile: MAX_ROWS_PER_FILE, maxRowsPerBatch: MAX_ROWS_PER_BATCH };
+
+/** Thrown when a file or the batch has more rows than allowed. Nothing is written. */
+export class TooManyRowsError extends Error {
+  constructor() {
+    super(TOO_MANY_ROWS_MESSAGE);
+    this.name = 'TooManyRowsError';
+  }
+}
 
 export interface UploadFile {
   /** Sanitised label. Stored and shown only. Never a path. */
@@ -31,6 +51,8 @@ export interface FileSummary {
   duplicates: number;
   skipped: boolean;
   account_guess: AccountGuess;
+  /** Every account the file holds (OFX can hold several), with the account each one matched. */
+  accounts_found: Array<{ last4: string | null; account_id: string | null }>;
   period: Period | null;
   warnings: string[];
   /** Kept for overlap checks. */
@@ -43,6 +65,8 @@ export interface UploadDeps {
   caps: ImportCaps;
   /** AI provider for PDF rows. Null when no key is saved. */
   provider: ChatProvider | null;
+  /** Row caps. Defaults to the production limits. Tests lower them. */
+  limits?: RowLimits;
 }
 
 export interface UploadResult {
@@ -62,17 +86,23 @@ async function parseFile(
   if (file.kind === 'ofx' || file.kind === 'qfx') return parseOfxStatement(file.text ?? '');
 
   // PDF
-  const result: ParseResult = { rows: [], warnings: [], dropped: {}, account: null, period: null };
+  const result: ParseResult = { rows: [], warnings: [], dropped: {}, account: null, accounts: [], period: null };
   if (!deps.provider) {
     result.warnings.push('PDF needs an AI key. Add one in Settings to read PDF statements.');
     return result;
   }
-  let pages: string[];
+  let text;
   try {
-    pages = await extractPdfPages(file.bytes);
+    text = await extractPdfPages(file.bytes);
   } catch {
     result.warnings.push('The PDF could not be opened.');
     return result;
+  }
+  if (text.totalPages > PDF_MAX_PAGES) {
+    result.warnings.push(`pdf_too_long: The PDF has ${text.totalPages} pages. Only the first ${PDF_MAX_PAGES} were read.`);
+  }
+  if (text.textSkipped > 0) {
+    result.warnings.push(`pdf_truncated: ${text.textSkipped} pages were not read. The extracted text is over 1 MB.`);
   }
   const provider = deps.provider;
   let capNotice = false;
@@ -92,14 +122,31 @@ async function parseFile(
   };
   let parsed: ParseResult;
   try {
-    parsed = await parsePdfText(pages, ask);
+    parsed = await parsePdfText(text.pages, ask);
   } catch (err) {
     const code = err instanceof Error && 'code' in err ? String((err as { code: unknown }).code) : 'provider_error';
     result.warnings.push(`The AI could not read this PDF (${code === 'provider_timeout' ? 'timeout' : 'provider error'}).`);
     return result;
   }
+  parsed.warnings.unshift(...result.warnings);
   if (capNotice) parsed.warnings.push('AI limit reached: part of this PDF was not read.');
   return parsed;
+}
+
+interface Staged {
+  row: ParsedRow;
+  file: string;
+  fileIdx: number;
+  accountId: string | null;
+  guess: AccountGuess;
+  /** Every key that makes this row a duplicate when known (account forms x base and FITID). */
+  keys: string[];
+  /** Stored as the transaction import_id at commit. Computed once, here, from the values as parsed. */
+  dedupeKey: string;
+  legacyId: string;
+  fitid: string | null;
+  occurrence: number;
+  payee: string;
 }
 
 /**
@@ -112,13 +159,13 @@ export async function createBatch(
   defaultAccountId: string | null,
 ): Promise<UploadResult> {
   const { db, now } = deps;
+  const limits = deps.limits ?? DEFAULT_ROW_LIMITS;
   const accounts: AccountRef[] = loadAccounts(db);
-  const existing = loadExisting(db);
   const budget = { input: 0, output: 0 };
   const id = randomUUID();
 
   const summaries: FileSummary[] = [];
-  const staged: Array<{ row: ParsedRow; file: string; fileIdx: number; accountId: string | null; guess: AccountGuess; key: KeyedRow; base: string; fitid: string | null; occurrence: number; payee: string }> = [];
+  const staged: Staged[] = [];
 
   for (const file of files) {
     if (file.rejectReason) {
@@ -129,6 +176,7 @@ export async function createBatch(
         duplicates: 0,
         skipped: true,
         account_guess: { accountId: null, name: null, last4: null, matchedBy: null },
+        accounts_found: [],
         period: null,
         warnings: [file.rejectReason],
         account_id: null,
@@ -136,45 +184,77 @@ export async function createBatch(
       continue;
     }
 
+    // Occurrence counts are per file (plan 8.3): the first identical row of a file keeps the base key,
+    // the second gets occurrence 2, and so on. The same file again in the batch then matches as a duplicate.
+    const occurrences = new Map<string, number>();
+    const nextOccurrence = (text: string): number => {
+      const n = (occurrences.get(text) ?? 0) + 1;
+      occurrences.set(text, n);
+      return n;
+    };
+
     const parsed = await parseFile(file, deps, budget);
+    if (parsed.rows.length > limits.maxRowsPerFile) throw new TooManyRowsError();
     const warnings = [...parsed.warnings];
     const fileGuess = guessAccount(parsed.account, accounts, defaultAccountId);
-    const occurrences = new Map<string, number>();
+    const hints: AccountHint[] = parsed.accounts.length > 0 ? parsed.accounts : parsed.account ? [parsed.account] : [];
+    const accountsFound = hints.map((hint) => {
+      const g = guessAccount(hint, accounts, defaultAccountId);
+      return { last4: g.last4, account_id: g.accountId };
+    });
     const fileStart = staged.length;
     const fileIdx = summaries.length;
 
     for (const row of parsed.rows) {
       const rowGuess = row.accountHint ? guessAccount(row.accountHint, accounts, defaultAccountId) : fileGuess;
       const payee = normalisePayee(row.description);
-      const accountKey = accountKeyOf(rowGuess.accountId, rowGuess);
-      const base = baseKey(row.date, row.amountCents, payee, accountKey);
-      const occurrence = (occurrences.get(base) ?? 0) + 1;
-      occurrences.set(base, occurrence);
-      const keys = [occurrenceKey(base, occurrence)];
-      if (row.fitid) keys.push(fitidKey(accountKey, row.fitid));
+      const primaryAccount = accountKeyOf(rowGuess.accountId, rowGuess);
+      // A row matched to an account can still be a row first seen while its account was unknown (a new
+      // account created at commit). Its key from that time is checked too, so the re-import still matches.
+      const accountForms = [primaryAccount];
+      if (rowGuess.accountId !== null && (rowGuess.name || rowGuess.last4)) accountForms.push(accountKeyOf(null, rowGuess));
+
+      const keys: string[] = [];
+      let dedupeKey = '';
+      let occurrence = 1;
+      accountForms.forEach((form, index) => {
+        const base = baseKey(row.date, row.amountCents, payee, form);
+        const baseNo = nextOccurrence(base);
+        const baseOcc = occurrenceKey(base, baseNo);
+        keys.push(baseOcc);
+        let fitidOcc: string | null = null;
+        if (row.fitid) {
+          const fid = fitidKey(form, row.fitid, row.date, row.amountCents);
+          fitidOcc = occurrenceKey(fid, nextOccurrence(fid));
+          keys.push(fitidOcc);
+        }
+        // The first form (the account as matched now) gives the stored key and the occurrence number.
+        if (index === 0) {
+          dedupeKey = fitidOcc ?? baseOcc;
+          occurrence = baseNo;
+        }
+      });
+
       staged.push({
         row,
         file: file.label,
         fileIdx,
         accountId: rowGuess.accountId,
         guess: rowGuess,
-        key: {
-          keys,
-          // The old browser import stored the account NAME, so the legacy key uses the matched account's name.
-          legacyId: legacyKey(
-            row.date,
-            row.amountCents,
-            row.description,
-            accounts.find((a) => a.id === rowGuess.accountId)?.name ?? rowGuess.name ?? '',
-          ),
-          date: row.date,
-          amountCents: row.amountCents,
-        },
-        base,
+        keys,
+        dedupeKey,
+        // The old browser import stored the account NAME, so the legacy key uses the matched account's name.
+        legacyId: legacyKey(
+          row.date,
+          row.amountCents,
+          row.description,
+          accounts.find((a) => a.id === rowGuess.accountId)?.name ?? rowGuess.name ?? '',
+        ),
         fitid: row.fitid,
         occurrence,
         payee,
       });
+      if (staged.length > limits.maxRowsPerBatch) throw new TooManyRowsError();
     }
     const mine = staged.slice(fileStart);
     summaries.push({
@@ -184,6 +264,7 @@ export async function createBatch(
       duplicates: 0,
       skipped: mine.length === 0,
       account_guess: fileGuess,
+      accounts_found: accountsFound,
       period: parsed.period,
       warnings,
       account_id: fileGuess.accountId,
@@ -191,8 +272,9 @@ export async function createBatch(
   }
 
   // Duplicates: in file order, against the database and earlier rows of this batch.
+  const existing = loadExisting(db);
   const dupes = markDuplicates(
-    staged.map((s) => s.key),
+    staged.map((s): KeyedRow => ({ keys: s.keys, legacyId: s.legacyId, date: s.row.date, amountCents: s.row.amountCents })),
     existing,
   );
   staged.forEach((s, i) => {
@@ -220,8 +302,8 @@ export async function createBatch(
       staged.length,
       budget.input,
       budget.output,
-      JSON.stringify(summaries.map(({ name, kind, rows, duplicates, skipped, account_guess, period, warnings, account_id }) => ({
-        name, kind, rows, duplicates, skipped, account_guess, period, warnings, account_id,
+      JSON.stringify(summaries.map(({ name, kind, rows, duplicates, skipped, account_guess, accounts_found, period, warnings, account_id }) => ({
+        name, kind, rows, duplicates, skipped, account_guess, accounts_found, period, warnings, account_id,
       }))),
       stamp,
       stamp,
@@ -231,6 +313,9 @@ export async function createBatch(
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'none', ?, 'pending', ?)`,
     );
     staged.forEach((s, i) => {
+      const proposal: Record<string, unknown> = { occurrence: s.occurrence, account_name: s.guess.name, legacy_key: s.legacyId };
+      if (s.row.needsReview) proposal.needs_review = true;
+      if (s.row.needsReview) proposal.warnings = ['pdf_total_sign_mismatch: The rows add up to the statement total with the opposite sign. Check this row.'];
       insert.run(
         randomUUID(),
         id,
@@ -241,9 +326,9 @@ export async function createBatch(
         s.row.description,
         s.payee,
         s.fitid,
-        occurrenceKey(s.base, s.occurrence),
+        s.dedupeKey,
         dupes[i] ? 1 : 0,
-        JSON.stringify({ occurrence: s.occurrence, account_name: s.guess.name, legacy_key: s.key.legacyId }),
+        JSON.stringify(proposal),
         s.accountId,
       );
     });

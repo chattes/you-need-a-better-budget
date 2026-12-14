@@ -4,9 +4,12 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { upsertRow, type EntityName } from '../db/entities.ts';
-import { baseKey, fitidKey, occurrenceKey } from './dedupe.ts';
 import type { Proposal } from './categorize.ts';
 import { ROW_TYPES } from './categorize.ts';
+import { reconcileType } from './type-rules.ts';
+
+/** Shown for any commit while a categorise run is still writing to the batch. */
+export const SORTING_STILL_RUNNING = 'Sorting is still running.';
 
 export const ACCOUNT_TYPES = ['cash', 'chequing', 'savings', 'credit_card', 'asset', 'liability'] as const;
 const DEVICE = 'server';
@@ -58,6 +61,10 @@ export class CommitError extends Error {
 export interface CommitResult {
   committed: number;
   created: { accounts: number; categories: number; groups: number; rules: number };
+  /** Learned rules left alone because the user made a rule with the same pattern. */
+  rules_skipped: number;
+  /** Rows whose type did not match their sign (or a card payment) and were corrected. */
+  normalised_types: number;
   transactions: string[];
 }
 
@@ -118,6 +125,7 @@ function commitInTransaction(db: DatabaseSync, batchId: string, body: CommitBody
   if (batch.status === 'committed' || batch.status === 'cancelled') {
     throw new CommitError(409, 'conflict', 'This batch is already committed or cancelled.');
   }
+  if (batch.status === 'categorizing') throw new CommitError(409, 'conflict', SORTING_STILL_RUNNING);
 
   const pending = db
     .prepare("SELECT COUNT(*) AS n FROM import_rows WHERE batch_id = ? AND is_duplicate = 0 AND status = 'pending'")
@@ -135,6 +143,9 @@ function commitInTransaction(db: DatabaseSync, batchId: string, body: CommitBody
   const rulesNow = liveRows(db, 'rules');
 
   const created = { accounts: 0, categories: 0, groups: 0, rules: 0 };
+  let rulesSkipped = 0;
+  let normalisedTypes = 0;
+  const tagIds = new Set(liveRows(db, 'tags').keys());
   const accountNameIndex = byName(accountsNow);
   const newAccounts = new Map<string, Record<string, unknown>>(); // id -> record, written at the end
   const accountById = new Map<string, Record<string, unknown>>();
@@ -231,7 +242,7 @@ function commitInTransaction(db: DatabaseSync, batchId: string, body: CommitBody
   // Approved rows. Accounts for rows come from the row's account, or from the account name in the file.
   const approved = db
     .prepare(
-      `SELECT id, date, amount_cents, description_raw, payee_clean, fitid, account_id, proposal_json
+      `SELECT id, date, amount_cents, description_raw, payee_clean, fitid, account_id, dedupe_key, proposal_json
        FROM import_rows WHERE batch_id = ? AND is_duplicate = 0 AND status = 'approved' ORDER BY row_no`,
     )
     .all(batchId);
@@ -244,7 +255,7 @@ function commitInTransaction(db: DatabaseSync, batchId: string, body: CommitBody
   const txs: Array<{ id: string; data: Record<string, unknown> }> = [];
 
   for (const r of approved) {
-    const p = JSON.parse(String(r.proposal_json)) as Partial<Proposal> & { account_name?: string | null; occurrence?: number; remember?: boolean };
+    const p = JSON.parse(String(r.proposal_json)) as Partial<Proposal> & { account_name?: string | null; remember?: boolean };
     let accountId: string | null = r.account_id === null ? null : String(r.account_id);
     if (!accountId && p.account_name) accountId = accountNameIndex.get(p.account_name.toLowerCase()) ?? null;
     if (!accountId || !accountById.has(accountId)) {
@@ -252,14 +263,18 @@ function commitInTransaction(db: DatabaseSync, batchId: string, body: CommitBody
     }
 
     const amount = Number(r.amount_cents);
-    const type = (ROW_TYPES as readonly string[]).includes(p.type ?? '') ? (p.type as string) : amount < 0 ? 'expense' : 'income';
+    const proposedType = (ROW_TYPES as readonly string[]).includes(p.type ?? '') ? (p.type as string) : amount < 0 ? 'expense' : 'income';
+    // The type must match the sign again here, so a stale or edited proposal cannot write an inconsistent row.
+    const checked = reconcileType(amount, proposedType, p.flags ?? [], p.transfer_row_id !== undefined);
+    if (checked.type !== proposedType) normalisedTypes++;
+    const type = checked.type;
     const isTransfer = type === 'transfer';
     // Category must be live or created in this commit. Anything else becomes uncategorised.
     const categoryId = !isTransfer && p.category_id && categoryIds.has(p.category_id) ? p.category_id : null;
 
-    const importId = r.fitid
-      ? fitidKey(accountId, String(r.fitid))
-      : occurrenceKey(baseKey(String(r.date), amount, String(r.payee_clean), accountId), p.occurrence ?? 1);
+    // The key was computed once, at parse time (dedupe.ts). It is never rebuilt from the edited payee.
+    const importId = String(r.dedupe_key);
+    const rowTags = (p.tags ?? []).filter((tag) => tagIds.has(tag));
 
     const partner = p.transfer_row_id ? txIds.get(p.transfer_row_id) ?? null : null;
     const id = txIds.get(String(r.id))!;
@@ -275,7 +290,7 @@ function commitInTransaction(db: DatabaseSync, batchId: string, body: CommitBody
         type,
         description: String(r.description_raw),
         notes: '',
-        tags: [],
+        tags: rowTags,
         is_split: false,
         split_parent_id: null,
         transfer_pair_id: isTransfer ? partner : null,
@@ -334,6 +349,11 @@ function commitInTransaction(db: DatabaseSync, batchId: string, body: CommitBody
       (r) => typeof r.data.merchant_pattern === 'string' && r.data.merchant_pattern.toLowerCase() === pattern,
     );
     if (existing) {
+      // A rule the user made (or any rule not learned) is never overwritten by a learned one.
+      if (existing.data.source !== 'learned') {
+        rulesSkipped++;
+        continue;
+      }
       if (existing.data.category_id !== categoryId) {
         writeRow(db, 'rules', existing.id, { ...existing.data, category_id: categoryId }, bumped(now, existing.updated_at));
       }
@@ -358,6 +378,8 @@ function commitInTransaction(db: DatabaseSync, batchId: string, body: CommitBody
   return {
     committed: txs.length,
     created,
+    rules_skipped: rulesSkipped,
+    normalised_types: normalisedTypes,
     transactions: txs.map((t) => t.id),
   };
 }

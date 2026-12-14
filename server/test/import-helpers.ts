@@ -76,8 +76,12 @@ export function seedCategory(db: DatabaseSync, id: string, name: string, groupId
   });
 }
 
-export function seedRule(db: DatabaseSync, id: string, pattern: string, categoryId: string): void {
-  seed(db, 'rules', id, { merchant_pattern: pattern, category_id: categoryId, source: 'user', match_count: 0, last_matched_at: null, created_at: STAMP, device_id: 'test' });
+export function seedRule(db: DatabaseSync, id: string, pattern: string, categoryId: string, source = 'user'): void {
+  seed(db, 'rules', id, { merchant_pattern: pattern, category_id: categoryId, source, match_count: 0, last_matched_at: null, created_at: STAMP, device_id: 'test' });
+}
+
+export function seedTag(db: DatabaseSync, id: string, name: string): void {
+  seed(db, 'tags', id, { name, color: '#000', created_at: STAMP, device_id: 'test' });
 }
 
 /** Scripted AI. Answers categorise calls from the row list, and PDF calls with fixed rows. */
@@ -157,6 +161,39 @@ export function parseSse(text: string): SseEvent[] {
 }
 
 export const TEST_KEY = 'sk-test-0000000000000000-not-real';
+
+/** A PDF with one page per entry. Each page is a list of text lines. Same layout as makePdf. */
+export function makePdfPages(pages: string[][]): Uint8Array {
+  const esc = (t: string) => t.replace(/[()\\]/g, (m) => `\\${m}`);
+  const n = pages.length;
+  // Object numbers: 1 catalog, 2 pages, then per page (page, content) pairs, then the font.
+  const pageIds = pages.map((_, i) => 3 + i * 2);
+  const fontId = 3 + n * 2;
+  const objects: string[] = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${n} >>`,
+  ];
+  pages.forEach((lines, i) => {
+    const body = lines.map((l) => `(${esc(l)}) Tj T*`).join(' ');
+    const content = `BT /F1 12 Tf 14 TL 50 750 Td ${body} ET`;
+    objects.push(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${pageIds[i]! + 1} 0 R /Resources << /Font << /F1 ${fontId} 0 R >> >> >>`,
+    );
+    objects.push(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
+  });
+  objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+  let out = '%PDF-1.4\n';
+  const offsets: number[] = [];
+  objects.forEach((o, i) => {
+    offsets.push(out.length);
+    out += `${i + 1} 0 obj\n${o}\nendobj\n`;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  out += offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('');
+  out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return new TextEncoder().encode(out);
+}
 
 /** A minimal valid PDF (ASCII, computed xref). Lines become text-layer lines. No lines = no text. */
 export function makePdf(lines: string[]): Uint8Array {

@@ -8,9 +8,18 @@ import { getProviderSettings } from '../llm/config.ts';
 import { ProviderError, type ChatProvider, type FetchLike, type ProviderSettings, createProvider } from '../llm/providers.ts';
 import { dailyUsed, dayKey, type ImportCaps } from './caps.ts';
 import { categorizeBatch, loadCategoryList, ROW_TYPES, type Proposal } from './categorize.ts';
-import { CommitBody, CommitError, commitBatch } from './commit.ts';
-import { createBatch, type UploadFile } from './pipeline.ts';
+import { CommitBody, CommitError, SORTING_STILL_RUNNING, commitBatch } from './commit.ts';
+import {
+  DEFAULT_ROW_LIMITS,
+  TOO_MANY_ROWS_MESSAGE,
+  TooManyRowsError,
+  createBatch,
+  type RowLimits,
+  type UploadFile,
+} from './pipeline.ts';
 import { sanitizeLabel, sniffFile } from './sniff.ts';
+
+export { MAX_ROWS_PER_BATCH, MAX_ROWS_PER_FILE } from './pipeline.ts';
 
 export const MAX_FILES = 20;
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -22,6 +31,8 @@ export interface ImportDeps {
   kek: Buffer;
   now: () => Date;
   caps: ImportCaps;
+  /** Row caps for uploads. Defaults to the production limits. */
+  limits?: RowLimits;
   fetch?: FetchLike;
   /** Replaces the real provider. Tests use the mock. */
   providerFactory?: (settings: ProviderSettings) => ChatProvider;
@@ -158,12 +169,17 @@ export function importRoutes(deps: ImportDeps): Hono {
         return fail(c, 400, 'invalid_input', `None of the files could be read. ${files[0]?.rejectReason ?? ''}`.trim());
       }
 
-      const result = await createBatch(
-        { db, now: deps.now(), caps: deps.caps, provider: resolveProvider() },
-        files,
-        defaultAccountId,
-      );
-      return c.json(result, 201);
+      try {
+        const result = await createBatch(
+          { db, now: deps.now(), caps: deps.caps, provider: resolveProvider(), limits: deps.limits ?? DEFAULT_ROW_LIMITS },
+          files,
+          defaultAccountId,
+        );
+        return c.json(result, 201);
+      } catch (err) {
+        if (err instanceof TooManyRowsError) return fail(c, 413, 'invalid_input', TOO_MANY_ROWS_MESSAGE);
+        throw err;
+      }
     },
   );
 
@@ -215,7 +231,8 @@ export function importRoutes(deps: ImportDeps): Hono {
           emit: (event, data) => stream.writeSSE({ event, data: JSON.stringify(data) }),
         });
       } catch (err) {
-        db.prepare("UPDATE import_batches SET status = 'parsed', updated_at = ? WHERE id = ?").run(deps.now().toISOString(), id);
+        // Compare-and-set: a batch committed or cancelled meanwhile is not moved back.
+        db.prepare("UPDATE import_batches SET status = 'parsed', updated_at = ? WHERE id = ? AND status = 'categorizing'").run(deps.now().toISOString(), id);
         // Fixed text only. Never the provider body, the key or row data.
         const code = err instanceof ProviderError ? err.code : 'provider_error';
         const message = err instanceof ProviderError ? err.message : 'The AI step failed. Rules were kept.';
@@ -260,6 +277,13 @@ export function importRoutes(deps: ImportDeps): Hono {
     bodyLimit({ maxSize: 16 * 1024, onError: (c) => fail(c, 413, 'invalid_input', 'Body is too large.') }),
     async (c) => {
       const rowId = c.req.param('rowId');
+      let json: unknown;
+      try {
+        json = await c.req.json();
+      } catch {
+        return fail(c, 400, 'invalid_input', 'Body must be JSON.');
+      }
+      // The batch status is read after the await and the writes below have no await, so nothing can start in between.
       const row = db
         .prepare(
           `SELECT r.*, b.status AS batch_status FROM import_rows r JOIN import_batches b ON b.id = r.batch_id WHERE r.id = ?`,
@@ -269,12 +293,7 @@ export function importRoutes(deps: ImportDeps): Hono {
       if (row.batch_status === 'committed' || row.batch_status === 'cancelled') {
         return fail(c, 409, 'conflict', 'This batch is already committed or cancelled.');
       }
-      let json: unknown;
-      try {
-        json = await c.req.json();
-      } catch {
-        return fail(c, 400, 'invalid_input', 'Body must be JSON.');
-      }
+      if (row.batch_status === 'categorizing') return fail(c, 409, 'conflict', SORTING_STILL_RUNNING);
       const patch = RowPatch.safeParse(json);
       if (!patch.success) return fail(c, 400, 'invalid_input', 'Body has a field that is not allowed or not valid.');
       const p = patch.data;
@@ -312,17 +331,18 @@ export function importRoutes(deps: ImportDeps): Hono {
     bodyLimit({ maxSize: 512 * 1024, onError: (c) => fail(c, 413, 'invalid_input', 'Body is too large.') }),
     async (c) => {
       const id = c.req.param('id');
-      const batch = findBatch(db, id);
-      if (!batch) return fail(c, 404, 'not_found', 'No such import batch.');
-      if (batch.status === 'committed' || batch.status === 'cancelled') {
-        return fail(c, 409, 'conflict', 'This batch is already committed or cancelled.');
-      }
       let json: unknown;
       try {
         json = await c.req.json();
       } catch {
         return fail(c, 400, 'invalid_input', 'Body must be JSON.');
       }
+      const batch = findBatch(db, id);
+      if (!batch) return fail(c, 404, 'not_found', 'No such import batch.');
+      if (batch.status === 'committed' || batch.status === 'cancelled') {
+        return fail(c, 409, 'conflict', 'This batch is already committed or cancelled.');
+      }
+      if (batch.status === 'categorizing') return fail(c, 409, 'conflict', SORTING_STILL_RUNNING);
       const body = ApproveBody.safeParse(json);
       if (!body.success) return fail(c, 400, 'invalid_input', 'Send {"all_pending": true} or {"row_ids": [...]}.');
 

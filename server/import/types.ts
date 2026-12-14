@@ -17,6 +17,8 @@ export interface ParsedRow {
   description: string; // raw text, never changed later
   fitid: string | null;
   accountHint: AccountHint | null;
+  /** Set when the whole file needs a look (for example a PDF total with the sign flipped). */
+  needsReview?: boolean;
 }
 
 export interface Period {
@@ -30,12 +32,15 @@ export interface ParseResult {
   warnings: string[];
   /** Rows not kept, counted by reason (e.g. no_date, no_amount). */
   dropped: Record<string, number>;
+  /** First account found (kept for the file summary). */
   account: AccountHint | null;
+  /** Every account found in the file (OFX can hold several statements). */
+  accounts: AccountHint[];
   period: Period | null;
 }
 
 export function emptyResult(): ParseResult {
-  return { rows: [], warnings: [], dropped: {}, account: null, period: null };
+  return { rows: [], warnings: [], dropped: {}, account: null, accounts: [], period: null };
 }
 
 export function countDrop(result: ParseResult, reason: string, n = 1): void {

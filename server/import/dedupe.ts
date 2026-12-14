@@ -13,9 +13,13 @@ export function baseKey(date: string, amountCents: number, payeeClean: string, a
   return shortHash(`${date}|${amountCents}|${payeeClean}|${accountKey}`);
 }
 
-/** sha256("fitid|account|fitid"). OFX rows only. */
-export function fitidKey(accountKey: string, fitid: string): string {
-  return shortHash(`fitid|${accountKey}|${fitid}`);
+/**
+ * OFX FITID key. The FITID is only unique in the bank's view, and banks reuse values (for example "0"),
+ * so a FITID alone is never enough. The key includes date, amount and account: a row matches only when
+ * all four are the same (VERIFY_c1 item 1).
+ */
+export function fitidKey(accountKey: string, fitid: string, date: string, amountCents: number): string {
+  return shortHash(`fitid|${accountKey}|${fitid}|${date}|${amountCents}`);
 }
 
 /**

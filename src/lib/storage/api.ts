@@ -31,7 +31,8 @@ export async function apiJson<T>(
   fetcher: Fetcher = defaultFetcher
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' };
-  if (init.body !== undefined) headers['Content-Type'] = 'application/json';
+  // FormData sets its own multipart content type (with boundary). Never override it.
+  if (init.body !== undefined && !(init.body instanceof FormData)) headers['Content-Type'] = 'application/json';
 
   let res: Response;
   try {
