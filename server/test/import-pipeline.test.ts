@@ -303,7 +303,9 @@ describe('categorise: rules first, then AI', () => {
       'Chequing 4321,2026-01-15,CARD PAYMENT,-500.00',
       'Savings 1111,2026-01-16,CARD PAYMENT,500.00',
     ].join('\n');
-    const r = await upload([textUpload('moves.csv', csv)]);
+    // No batch account (API path): the per-row account names still decide, so the rows land in two accounts.
+    // With a batch account every row goes to it (import-single-account.test.ts), so this case needs null here.
+    const r = await upload([textUpload('moves.csv', csv)], null);
     const mock = mockAi({
       categories: [],
       decide: (payload) => payload.rows.map((row) => ({ i: row.i, type: 'expense', category_id: null, flags: ['credit_card_payment'], confidence: 0.9 })),

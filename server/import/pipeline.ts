@@ -163,6 +163,9 @@ export async function createBatch(
   const accounts: AccountRef[] = loadAccounts(db);
   const budget = { input: 0, output: 0 };
   const id = randomUUID();
+  // One account for the whole batch (the browser always sends one). When it is a real account, every row of
+  // every file goes to it. File-name and OFX ACCTID guesses are then information only (account_guess, accounts_found).
+  const batchAccountId = defaultAccountId !== null && accounts.some((a) => a.id === defaultAccountId) ? defaultAccountId : null;
 
   const summaries: FileSummary[] = [];
   const staged: Staged[] = [];
@@ -206,13 +209,20 @@ export async function createBatch(
     const fileIdx = summaries.length;
 
     for (const row of parsed.rows) {
-      const rowGuess = row.accountHint ? guessAccount(row.accountHint, accounts, defaultAccountId) : fileGuess;
+      const guessed = row.accountHint ? guessAccount(row.accountHint, accounts, defaultAccountId) : fileGuess;
+      const rowGuess: AccountGuess =
+        batchAccountId === null ? guessed : { ...guessed, accountId: batchAccountId, matchedBy: 'default' };
       const payee = normalisePayee(row.description);
       const primaryAccount = accountKeyOf(rowGuess.accountId, rowGuess);
       // A row matched to an account can still be a row first seen while its account was unknown (a new
       // account created at commit). Its key from that time is checked too, so the re-import still matches.
       const accountForms = [primaryAccount];
       if (rowGuess.accountId !== null && (rowGuess.name || rowGuess.last4)) accountForms.push(accountKeyOf(null, rowGuess));
+      // Legacy: rows imported before the batch account existed were stored under the account the file guessed.
+      // That key is checked too, so they still dedupe. Only this guessed account counts; other accounts never do.
+      if (batchAccountId !== null && guessed.accountId !== null && guessed.accountId !== batchAccountId) {
+        accountForms.push(accountKeyOf(guessed.accountId, guessed));
+      }
 
       const keys: string[] = [];
       let dedupeKey = '';
@@ -267,7 +277,7 @@ export async function createBatch(
       accounts_found: accountsFound,
       period: parsed.period,
       warnings,
-      account_id: fileGuess.accountId,
+      account_id: batchAccountId ?? fileGuess.accountId,
     });
   }
 

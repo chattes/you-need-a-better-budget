@@ -386,6 +386,8 @@ Privacy page (phase a): add one paragraph with the same facts. Remove Google wor
 1. Upload: multipart to `POST /api/import/batches`. Files stay in memory. Nothing written to disk.
 2. Parse: file → `ParsedRow[]` (date, amount_cents, description_raw, account hint, fitid).
 3. Detect: account from hint (name, or last 4 digits), else `default_account_id`, else "unknown". Period = min/max date. Warn if it overlaps an earlier batch for the same account.
+   Decision (2026-12-13, final): when `default_account_id` is given, EVERY row of EVERY file goes to it. The name / last-4 / OFX ACCTID guess is kept only as `account_guess` and `accounts_found` (information). Without `default_account_id` (API users) the guess decides, as before.
+   Legacy: dedupe also checks the key of the file's guessed account (old per-file rule), so earlier per-file imports still dedupe. Other accounts never match.
 4. Normalise payee (`payee_clean`): lowercase; remove `#digits`, `*code`, trailing `xxxx` digits; drop digit runs longer than 3; collapse spaces; trim. `description_raw` untouched.
 5. Dedupe (8.3).
 6. Rules, no AI: longest substring match on `payee_clean`, same as `rules.svelte.ts`. Sets `decided_by = 'rule'`.
