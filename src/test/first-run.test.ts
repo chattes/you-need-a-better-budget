@@ -1,6 +1,12 @@
 // First-run guide steps: each step is done or open because of the data (pure, no network).
 import { describe, expect, it } from 'vitest';
-import { firstRunProgress, firstRunSteps, firstRunVisible, type FirstRunInput } from '$lib/components/layout/first-run';
+import {
+  dismissedFrom,
+  firstRunProgress,
+  firstRunSteps,
+  firstRunVisible,
+  type FirstRunInput
+} from '$lib/components/layout/first-run';
 
 const EMPTY: FirstRunInput = { accountCount: 0, transactionCount: 0, unfinishedBatch: false, dismissed: false };
 
@@ -45,5 +51,23 @@ describe('first-run visibility', () => {
   it('shows until dismissed', () => {
     expect(firstRunVisible({ dismissed: false })).toBe(true);
     expect(firstRunVisible({ dismissed: true })).toBe(false);
+  });
+});
+
+describe('dismissed: local copy first, then the server copy', () => {
+  it('a local "true" dismisses, and the server is not needed', () => {
+    expect(dismissedFrom('true', undefined)).toEqual({ dismissed: true, saveLocally: false });
+  });
+
+  it('no local copy and the server says "true": dismissed, and saved locally', () => {
+    expect(dismissedFrom(null, 'true')).toEqual({ dismissed: true, saveLocally: true });
+  });
+
+  it('no local copy and the server has no value: not dismissed', () => {
+    expect(dismissedFrom(null, null)).toEqual({ dismissed: false, saveLocally: false });
+  });
+
+  it('no local copy and the server could not be reached: not dismissed (the guide shows)', () => {
+    expect(dismissedFrom(null, undefined)).toEqual({ dismissed: false, saveLocally: false });
   });
 });

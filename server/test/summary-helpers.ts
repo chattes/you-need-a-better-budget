@@ -205,11 +205,14 @@ export function recordingProvider(events: ProviderEvent[] | ProviderEvent[][] | 
   return { provider, calls };
 }
 
-/** Text deltas and a usage event, as a provider would send them. */
-export function answerEvents(text: string): ProviderEvent[] {
+/**
+ * Text deltas and a usage event, as a provider would send them. `stopReason` is the end marker on done:
+ * 'end_turn' is a normal end (the default); null sends no marker at all (a cut-off stream).
+ */
+export function answerEvents(text: string, stopReason: string | null = 'end_turn'): ProviderEvent[] {
   const pieces = text.match(/.{1,16}/gs) ?? [];
   return [
     ...pieces.map((t): ProviderEvent => ({ type: 'text_delta', text: t })),
-    { type: 'done', inputTokens: 120, outputTokens: 40, estimated: false }
+    { type: 'done', inputTokens: 120, outputTokens: 40, estimated: false, ...(stopReason ? { stopReason } : {}) }
   ];
 }

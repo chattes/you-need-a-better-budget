@@ -86,7 +86,7 @@ describe('anthropic adapter', () => {
       { type: 'text_delta', text: 'Hel' },
       { type: 'text_delta', text: 'lo' },
       { type: 'tool_call', id: 'toolu_1', name: 'get_total', input: { month: '2026-12' } },
-      { type: 'done', inputTokens: 12, outputTokens: 21, estimated: false },
+      { type: 'done', inputTokens: 12, outputTokens: 21, estimated: false, stopReason: 'tool_use' },
     ]);
   });
 
@@ -124,7 +124,7 @@ describe('openai_compatible adapter', () => {
       { type: 'text_delta', text: 'Hi ' },
       { type: 'text_delta', text: 'there' },
       { type: 'tool_call', id: 'call_1', name: 'get_total', input: { month: '2026-12' } },
-      { type: 'done', inputTokens: 30, outputTokens: 9, estimated: false },
+      { type: 'done', inputTokens: 30, outputTokens: 9, estimated: false, stopReason: 'tool_calls' },
     ]);
   });
 
@@ -219,5 +219,71 @@ describe('errors, redirects and timeouts', () => {
     expect(err).toBeInstanceOf(ProviderError);
     expect((err as ProviderError).status).toBeNull();
     expect((err as ProviderError).message).toBe('Could not reach the AI provider.');
+  });
+});
+
+/** The done event of a finished stream. Fails the test when the stream ends without one. */
+function doneOf(events: ProviderEvent[]): Extract<ProviderEvent, { type: 'done' }> {
+  const done = events.at(-1);
+  if (done?.type !== 'done') throw new Error('stream did not end with done');
+  return done;
+}
+
+describe('stop reason (a cut-off answer must not be cached as complete)', () => {
+  it('anthropic stream: the message_delta stop_reason is on done', async () => {
+    const cut = ANTHROPIC_STREAM.map((l) => l.replace('"stop_reason":"tool_use"', '"stop_reason":"max_tokens"'));
+    const events = await collect(createProvider(ANTHROPIC_SETTINGS, { fetch: async () => sse(cut) }).chat(request()));
+    expect(doneOf(events).stopReason).toBe('max_tokens');
+  });
+
+  it('anthropic stream that ends before message_delta has no stop reason', async () => {
+    const truncated = ANTHROPIC_STREAM.slice(0, 3);
+    const events = await collect(createProvider(ANTHROPIC_SETTINGS, { fetch: async () => sse(truncated) }).chat(request()));
+    expect(doneOf(events).stopReason).toBeUndefined();
+  });
+
+  it('anthropic stream that ends normally reports end_turn', async () => {
+    const normal = ANTHROPIC_STREAM.map((l) => l.replace('"stop_reason":"tool_use"', '"stop_reason":"end_turn"'));
+    const events = await collect(createProvider(ANTHROPIC_SETTINGS, { fetch: async () => sse(normal) }).chat(request()));
+    expect(doneOf(events).stopReason).toBe('end_turn');
+  });
+
+  it('openai stream: finish_reason length is reported on done', async () => {
+    const cut = OPENAI_STREAM.map((l) => l.replace('"finish_reason":"tool_calls"', '"finish_reason":"length"'));
+    const events = await collect(createProvider(OPENAI_SETTINGS, { fetch: async () => sse(cut) }).chat(request()));
+    expect(doneOf(events).stopReason).toBe('length');
+  });
+
+  it('openai stream that ends with no finish_reason (cut off, [DONE] missing) has no stop reason', async () => {
+    const truncated = ['data: {"choices":[{"delta":{"content":"Hi "}}]}', 'data: {"choices":[{"delta":{"content":"there"}}]}'];
+    const events = await collect(createProvider(OPENAI_SETTINGS, { fetch: async () => sse(truncated) }).chat(request()));
+    expect(doneOf(events).stopReason).toBeUndefined();
+  });
+
+  it('openai stream: finish_reason stop is reported on done', async () => {
+    const normal = [
+      'data: {"choices":[{"delta":{"content":"Hi"}}]}',
+      'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+      'data: [DONE]',
+    ];
+    const events = await collect(createProvider(OPENAI_SETTINGS, { fetch: async () => sse(normal) }).chat(request()));
+    expect(doneOf(events).stopReason).toBe('stop');
+  });
+
+  it('non-stream JSON: stop_reason (anthropic) and finish_reason (openai) are reported', async () => {
+    const a = await collect(
+      createProvider(ANTHROPIC_SETTINGS, {
+        fetch: async () =>
+          jsonResponse({ content: [{ type: 'text', text: 'OK' }], stop_reason: 'max_tokens', usage: { input_tokens: 1, output_tokens: 1 } }),
+      }).chat(request({ stream: false })),
+    );
+    expect(doneOf(a).stopReason).toBe('max_tokens');
+    const o = await collect(
+      createProvider(OPENAI_SETTINGS, {
+        fetch: async () =>
+          jsonResponse({ choices: [{ message: { role: 'assistant', content: 'OK' }, finish_reason: 'length' }], usage: { prompt_tokens: 1, completion_tokens: 1 } }),
+      }).chat(request({ stream: false })),
+    );
+    expect(doneOf(o).stopReason).toBe('length');
   });
 });

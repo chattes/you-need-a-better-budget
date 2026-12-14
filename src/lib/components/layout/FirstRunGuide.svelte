@@ -14,7 +14,7 @@
   import Card from '../ui/Card.svelte';
   import Field from '../ui/Field.svelte';
   import { FIRST_RUN_COPY } from './copy';
-  import { FIRST_RUN_SETTING, firstRunProgress, firstRunSteps, firstRunVisible } from './first-run';
+  import { dismissedFrom, FIRST_RUN_SETTING, firstRunProgress, firstRunSteps, firstRunVisible } from './first-run';
   import { fill } from '../settings/copy';
 
   const ACCOUNT_TYPES: Array<{ value: AccountType; label: string }> = [
@@ -47,9 +47,24 @@
     return steps.find((s) => s.id === id);
   }
 
+  /** The server's copy of the dismissal. Undefined when the server cannot be reached. */
+  async function readServerDismissed(): Promise<string | null | undefined> {
+    try {
+      const row = await apiJson<{ value: string | null }>(`/settings/${FIRST_RUN_SETTING}`);
+      return row.value;
+    } catch {
+      return undefined;
+    }
+  }
+
   onMount(() => {
     void (async () => {
-      dismissed = (await getSetting(FIRST_RUN_SETTING)) === 'true';
+      const local = await getSetting(FIRST_RUN_SETTING);
+      // A new browser or cleared storage has no local copy: ask the server, so a dismissed guide stays dismissed.
+      const server = local === null ? await readServerDismissed() : undefined;
+      const result = dismissedFrom(local, server);
+      dismissed = result.dismissed;
+      if (result.saveLocally) await setSetting(FIRST_RUN_SETTING, 'true');
       unfinishedBatch = Boolean(sessionStorage.getItem(SESSION_KEY));
       loaded = true;
     })();
@@ -122,8 +137,8 @@
             </Field>
             <Button type="submit" disabled={saving}>{FIRST_RUN_COPY.step1Save}</Button>
           </form>
-          {#if error}<p class="warn" role="alert">{error}</p>{/if}
         {/if}
+        {#if error}<p class="warn" role="alert">{error}</p>{/if}
       </li>
 
       <li class="step" class:done={stepOf('statements')?.done} class:current={stepOf('statements')?.current}>

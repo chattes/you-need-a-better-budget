@@ -13,7 +13,7 @@ export const PLAIN_COPY = {
   spent: 'You spent {amount}.',
   overspentIncome: 'You spent {amount} more than your income.',
   leftToBudget: '{amount} is not budgeted yet.',
-  budgetOverIncome: 'Your budget is {amount} more than your income.',
+  overPlanned: 'You planned {amount} more than you earn.',
   noOverBudget: 'No category is over budget.',
   oneOverBudget: 'Over budget: {name}, by {amount}.',
   manyOverBudget: '{count} spots are over budget. The worst is {name}, by {amount}.',
@@ -54,10 +54,10 @@ export function plainSummary(facts: SummaryFacts): string {
     sentences.push(
       fill(PLAIN_COPY.overspentIncome, { amount: money(facts.spentCents - facts.incomeCents) })
     );
-  } else if (facts.leftCents >= 0) {
-    sentences.push(fill(PLAIN_COPY.leftToBudget, { amount: money(facts.leftCents) }));
+  } else if (facts.overPlannedCents > 0) {
+    sentences.push(fill(PLAIN_COPY.overPlanned, { amount: money(facts.overPlannedCents) }));
   } else {
-    sentences.push(fill(PLAIN_COPY.budgetOverIncome, { amount: money(facts.leftCents) }));
+    sentences.push(fill(PLAIN_COPY.leftToBudget, { amount: money(facts.leftCents) }));
   }
 
   const biggestOver = facts.overBudget[0];

@@ -163,6 +163,7 @@
     <p class="privacy-title"><strong>{AI_COPY.privacyTitle}</strong></p>
     <p>{AI_COPY.privacyTest}</p>
     <p>{AI_COPY.privacyChat}</p>
+    <p>{AI_COPY.privacySummary}</p>
     <p>{AI_COPY.privacyKey}</p>
     <p>{AI_COPY.privacyNoKey}</p>
   </aside>

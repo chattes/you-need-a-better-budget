@@ -35,8 +35,22 @@ export const ALLOWED_TERMS = new Set([
   'ocr',
   'pdfs',
   'csvs',
-  'ofxs',
-  'settings'
+  'ofxs'
+]);
+
+/**
+ * Words the rules below count wrong. Common ones only. Counts are hand-checked.
+ * create/created: the "ea" is two sounds. uses: the final "es" is silent here.
+ */
+export const SYLLABLE_EXCEPTIONS = new Map([
+  ['create', 2],
+  ['creates', 2],
+  ['created', 3],
+  ['creating', 3],
+  ['area', 3],
+  ['idea', 3],
+  ['real', 2],
+  ['uses', 1]
 ]);
 
 /** Splits text into word tokens. A token is kept when it has letters and is not an allowed term. */
@@ -50,15 +64,25 @@ export function wordsOf(text) {
     .filter((t) => !ALLOWED_TERMS.has(t.toLowerCase()));
 }
 
-/** Vowel-group syllable count for one English word. Never less than 1. */
+/**
+ * Syllable count for one English word, by vowel groups with a few spelling rules. Never less than 1.
+ *  - Silent e at the end (make, home, page): one less. Not -le (table, little): that e is spoken.
+ *  - Silent -es (makes, lives, gives): one less. Spoken after s, x, z, ch, sh, c, g, or consonant + l
+ *    (boxes, places, pages, tables).
+ *  - Silent -ed (helped, stopped, called): one less. Spoken after t or d (wanted, needed).
+ *  - Words in SYLLABLE_EXCEPTIONS use their listed count.
+ */
 export function syllablesOf(word) {
-  let w = word.toLowerCase().replace(/[^a-z]/g, '');
-  if (w.length === 0) return 0;
-  if (w.length <= 3) return 1;
-  w = w.replace(/^y/, '');
-  w = w.replace(/(?:[^l]e|[^aeiouy]es|[^aeiouy]ed)$/, '');
-  const groups = w.match(/[aeiouy]+/g);
-  return Math.max(1, groups ? groups.length : 1);
+  const plain = word.toLowerCase().replace(/[^a-z]/g, '');
+  if (plain.length === 0) return 0;
+  if (plain.length <= 3) return 1;
+  if (SYLLABLE_EXCEPTIONS.has(plain)) return SYLLABLE_EXCEPTIONS.get(plain);
+  const w = plain.replace(/^y/, '');
+  let n = (w.match(/[aeiouy]+/g) ?? []).length;
+  if (/[^aeiouyl]e$/.test(w)) n -= 1;
+  if (/[^aeiouy]es$/.test(w) && !/(?:[sxz]|[cs]h|[cg]|[^aeiouy]l)es$/.test(w)) n -= 1;
+  if (/[^aeiouytd]ed$/.test(w)) n -= 1;
+  return Math.max(1, n);
 }
 
 /** Flesch-Kincaid grade of one string, with the counts it used. */

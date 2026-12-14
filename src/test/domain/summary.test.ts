@@ -15,7 +15,8 @@ const FACTS: SummaryFacts = {
   overBudget: [{ name: 'Dining', overCents: 5_200, percentPast: 26 }],
   overBudgetCount: 1,
   goals: [{ name: 'Trip fund', percent: 40 }],
-  netWorthCents: 480_000
+  netWorthCents: 480_000,
+  overPlannedCents: 0
 };
 
 describe('plainSummary (no AI)', () => {
@@ -34,16 +35,30 @@ describe('plainSummary (no AI)', () => {
   });
 
   it('handles spending above income', () => {
-    const text = plainSummary({ ...FACTS, incomeCents: 100_000, spentCents: 150_000, leftCents: -50_000 });
+    const text = plainSummary({ ...FACTS, incomeCents: 100_000, spentCents: 150_000, leftCents: 0 });
     expect(text).toContain('You spent $500.00 more than your income.');
     expect(text).not.toContain('not budgeted yet');
   });
 
   it('handles no income at all', () => {
-    const text = plainSummary({ ...FACTS, incomeCents: 0, spentCents: 20_000, leftCents: -20_000, biggestSpending: null });
+    const text = plainSummary({
+      ...FACTS,
+      incomeCents: 0,
+      spentCents: 20_000,
+      leftCents: 0,
+      overPlannedCents: 20_000,
+      biggestSpending: null
+    });
     expect(text).toContain('You have no income this month yet.');
     expect(text).toContain('You spent $200.00.');
-    expect(text).toContain('Your budget is $200.00 more than your income.');
+    expect(text).toContain('You planned $200.00 more than you earn.');
+  });
+
+  it('says how much more the plan asks for than the income, and never shows a negative left', () => {
+    const text = plainSummary({ ...FACTS, incomeCents: 100_000, spentCents: 50_000, leftCents: 0, overPlannedCents: 50_000 });
+    expect(text).toContain('You planned $500.00 more than you earn.');
+    expect(text).not.toContain('-');
+    expect(text).not.toContain('not budgeted yet');
   });
 
   it('counts several over-budget categories and names the biggest', () => {
@@ -66,7 +81,7 @@ describe('plainSummary (no AI)', () => {
 });
 
 describe('buildSummaryFacts (same numbers as the Dashboard)', () => {
-  const cat = (id: string, name: string, target: number): Category =>
+  const cat = (id: string, name: string, target: number, extra: Partial<Category> = {}): Category =>
     ({
       id,
       name,
@@ -81,7 +96,8 @@ describe('buildSummaryFacts (same numbers as the Dashboard)', () => {
       created_at: '2026-01-01T00:00:00.000Z',
       updated_at: '2026-01-01T00:00:00.000Z',
       device_id: 'test',
-      deleted_at: null
+      deleted_at: null,
+      ...extra
     }) as unknown as Category;
   const tx = (id: string, date: string, amount: number, category: string | null, extra: Partial<Transaction> = {}) =>
     ({
@@ -135,9 +151,128 @@ describe('buildSummaryFacts (same numbers as the Dashboard)', () => {
     expect(JSON.stringify(f)).not.toContain('private note');
   });
 
+  it('left to budget is never below zero; the overshoot is over_planned (planned minus income)', () => {
+    const f = buildSummaryFacts({ ...data, categories: [cat('c9', 'Big', 250_000)] }, '2026-12', '2026-12-13', 'CAD');
+    expect(f.incomeCents).toBe(200_000);
+    expect(f.leftCents).toBe(0);
+    expect(f.overPlannedCents).toBe(50_000);
+  });
+
+  it('over-budget amount is minus Available: a rollover of $100, budget $100, spent $250 is over by $50', () => {
+    const data2: SummaryData = {
+      ...data,
+      categories: [cat('c9', 'Fun', 10_000, { rollover_mode: 'rolls_over', created_at: '2026-11-01T00:00:00.000Z' } as never)],
+      transactions: [tx('x1', '2026-12-10', -25_000, 'c9')]
+    };
+    const f = buildSummaryFacts(data2, '2026-12', '2026-12-13', 'CAD');
+    expect(f.overBudget).toEqual([{ name: 'Fun', overCents: 5_000, percentPast: 50 }]);
+  });
+
   it('no transactions means hasData false', () => {
     const f = buildSummaryFacts({ ...data, transactions: [] }, '2026-12', '2026-12-13', 'CAD');
     expect(f.hasData).toBe(false);
     expect(plainSummary(f)).toBe(PLAIN_COPY.empty);
+  });
+});
+
+// Hand-computed month (December 2026). Expected values below are worked out by hand, not by the code under test.
+//   Income (type income, live): 2,000.00                                  -> incomeCents 200000
+//   Spent: groceries 200.00 + dining card 150.00 + split children 100.00 + 200.00 + Fun 250.00 = 900.00
+//          NOT counted: refund +50.00, transfer pair 400.00, split parent 300.00, deleted 99.99 -> spentCents 90000
+//   Budgeted: groceries 500.00 + dining 100.00 + fun 100.00 + car 0 = 700.00 -> left 1,300.00, over_planned 0
+//   Fun rolls over: Nov budget 100.00 with no spend -> carried 100.00; Dec available 100 + 100 - 250 = -50.00
+//   Car available 0 - 200.00 = -200.00 (over 200.00, 100 percent of a zero budget)
+//   Dining available 100 - 150 = -50.00 (over 50.00, 50 percent); Groceries available 500 - 300 = 200.00 (not over)
+//   Net worth: chequing 1,000.00 - Visa owed 200.00 = 800.00; the closed savings 500.00 is left out.
+describe('summary facts: money rules, hand-computed', () => {
+  const acct = (id: string, name: string, type: string, balance: number, is_closed: boolean) =>
+    ({ id, name, type, balance, currency: 'CAD', is_closed, deleted_at: null }) as never;
+  const cat = (id: string, name: string, target: number, extra: Partial<Category> = {}): Category =>
+    ({
+      id,
+      name,
+      group_id: null,
+      monthly_target: target,
+      target_percent: null,
+      cadence: 'monthly',
+      rollover_mode: 'starts_fresh',
+      duration: 'ongoing',
+      duration_month: null,
+      is_archived: false,
+      created_at: '2026-01-01T00:00:00.000Z',
+      updated_at: '2026-01-01T00:00:00.000Z',
+      device_id: 'test',
+      deleted_at: null,
+      ...extra
+    }) as unknown as Category;
+  const tx = (id: string, date: string, amount: number, category: string | null, extra: Partial<Transaction> = {}) =>
+    ({
+      id,
+      date,
+      amount,
+      type: amount < 0 ? 'expense' : 'income',
+      category_id: category,
+      payee_id: 'p',
+      account_id: 'a',
+      transfer_pair_id: null,
+      excluded_from_budget: false,
+      is_split: false,
+      split_parent_id: null,
+      description: 'private note',
+      deleted_at: null,
+      ...extra
+    }) as unknown as Transaction;
+
+  const month: SummaryData = {
+    accounts: [acct('a', 'Chequing', 'chequing', 100_000, false), acct('card', 'Visa', 'credit_card', -20_000, false), acct('old', 'Old savings', 'savings', 50_000, true)],
+    groups: [],
+    categories: [
+      cat('c1', 'Groceries', 50_000),
+      cat('c2', 'Dining', 10_000),
+      cat('c4', 'Fun', 10_000, { rollover_mode: 'rolls_over', created_at: '2026-11-01T00:00:00.000Z' }),
+      cat('c5', 'Car', 0)
+    ],
+    transactions: [
+      tx('m1', '2026-12-02', 200_000, null, { type: 'income' }),
+      tx('m2', '2026-12-03', -20_000, 'c1'),
+      tx('m3', '2026-12-04', -15_000, 'c2', { account_id: 'card' }),
+      tx('m4', '2026-12-05', 5_000, 'c1', { type: 'refund', account_id: 'card' }),
+      tx('m5', '2026-12-06', -40_000, null, { type: 'transfer', transfer_pair_id: 'pair-1' }),
+      tx('m6', '2026-12-06', 40_000, null, { type: 'transfer', transfer_pair_id: 'pair-1', account_id: 'card' }),
+      tx('m7', '2026-12-07', -30_000, null, { is_split: true, account_id: 'card' }),
+      tx('m7a', '2026-12-07', -10_000, 'c1', { split_parent_id: 'm7', account_id: 'card' }),
+      tx('m7b', '2026-12-07', -20_000, 'c5', { split_parent_id: 'm7', account_id: 'card' }),
+      tx('m8', '2026-12-08', -9_999, 'c1', { deleted_at: '2026-12-09T00:00:00.000Z' as never }),
+      tx('m9', '2026-12-10', -25_000, 'c4')
+    ],
+    monthBudgets: [],
+    incomePlans: [],
+    goals: []
+  };
+
+  it('spent, income, left and the over-budget list match the hand totals', () => {
+    const f = buildSummaryFacts(month, '2026-12', '2026-12-13', 'CAD');
+    expect(f.incomeCents).toBe(200_000);
+    expect(f.spentCents).toBe(90_000);
+    expect(f.leftCents).toBe(130_000);
+    expect(f.overPlannedCents).toBe(0);
+    expect(f.biggestSpending).toEqual({ name: 'Groceries', spentCents: 30_000 });
+    expect(f.overBudget).toEqual([
+      { name: 'Car', overCents: 20_000, percentPast: 100 },
+      { name: 'Dining', overCents: 5_000, percentPast: 50 },
+      { name: 'Fun', overCents: 5_000, percentPast: 50 }
+    ]);
+    expect(f.overBudgetCount).toBe(3);
+  });
+
+  it('net worth counts open accounts only: 1,000.00 minus 200.00 owed', () => {
+    expect(buildSummaryFacts(month, '2026-12', '2026-12-13', 'CAD').netWorthCents).toBe(80_000);
+  });
+
+  it('a soft-deleted row is left out of every total', () => {
+    const withoutDeleted = { ...month, transactions: month.transactions.filter((t) => t.id !== 'm8') };
+    expect(buildSummaryFacts(withoutDeleted, '2026-12', '2026-12-13', 'CAD')).toEqual(
+      buildSummaryFacts(month, '2026-12', '2026-12-13', 'CAD')
+    );
   });
 });

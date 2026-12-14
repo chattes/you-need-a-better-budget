@@ -4,11 +4,10 @@
 // from its own stores (no-AI text when there is no key, or in sample mode). No transaction
 // descriptions or payee names are ever put in here.
 import {
+  budgetProgress,
   carriedBalance,
   categoryAvailable,
   categoryBudget,
-  categorySpent,
-  overBudget,
   plannedIncome,
   spentInMonth,
   totalBudgeted
@@ -38,7 +37,7 @@ export interface SummaryData {
 
 export interface OverBudgetFact {
   name: string;
-  /** How much over, in cents (spent minus budget). Always above zero. */
+  /** How much over, in cents: the money below zero in Available (the Budget page's number). Always above zero. */
   overCents: number;
   /** How far past the budget, in whole percent. */
   percentPast: number;
@@ -54,8 +53,10 @@ export interface SummaryFacts {
   incomeCents: number;
   /** Spent in the month, in cents. */
   spentCents: number;
-  /** Planned income minus total budgeted. Negative when the plan asks for more than the income. */
+  /** Planned income minus total budgeted, never below zero (the Budget page's "Left to budget"). */
   leftCents: number;
+  /** Total budgeted minus planned income, never below zero. Above zero when the plan asks for more than the income. */
+  overPlannedCents: number;
   /** The category with the most spending this month, or null when nothing was spent. */
   biggestSpending: { name: string; spentCents: number } | null;
   /** Categories whose available money is below zero. Biggest overspend first. At most SUMMARY_MAX_OVER. */
@@ -106,8 +107,10 @@ export function buildSummaryFacts(
     const carried = carriedBalance(c, data.transactions, data.monthBudgets, month, planFor);
     const available = categoryAvailable(c, data.transactions, data.monthBudgets, month, planned, carried);
     if (available >= 0) continue;
-    const over1 = overBudget(budget, categorySpent(data.transactions, c.id, month));
-    over.push({ name: clip(c.name), overCents: over1.amount, percentPast: over1.percent });
+    // Over = the money below zero in Available. It includes carried money, so it matches the Budget page.
+    const overCents = -available;
+    const percentPast = budget > 0 ? Math.round((overCents / budget) * 100) : 100;
+    over.push({ name: clip(c.name), overCents, percentPast });
   }
   over.sort((a, b) => b.overCents - a.overCents || byText(a.name, b.name));
 
@@ -128,13 +131,15 @@ export function buildSummaryFacts(
     .sort((a, b) => byText(a.name, b.name))
     .slice(0, SUMMARY_MAX_GOALS);
 
+  const progress = budgetProgress(budgeted, planned);
   return {
     month,
     currency,
     hasData: data.transactions.some((t) => !t.deleted_at),
     incomeCents: planned,
     spentCents: spent,
-    leftCents: planned - budgeted,
+    leftCents: progress.left,
+    overPlannedCents: progress.over,
     biggestSpending: top && top.amount > 0 ? { name: clip(top.name), spentCents: top.amount } : null,
     overBudget: over.slice(0, SUMMARY_MAX_OVER),
     overBudgetCount: over.length,

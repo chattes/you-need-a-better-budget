@@ -28,6 +28,8 @@ export const AI_COPY = {
   privacyTest: 'Test connection sends one short message to the AI company you picked. It does this only when you press the button.',
   privacyChat:
     'Chat sends your question, and some budget numbers and payee names, to that AI company. It sends them only for the question you asked. Statement import sends payee names. For PDF statements, it sends the text of each page.',
+  privacySummary:
+    'The dashboard summary sends category names, goal names and money totals to that AI company. It does not send payee names, notes or account names. It sends them only when a new summary is written.',
   privacyKey:
     'Your key is saved on this computer, in your budget server database, scrambled (encrypted). Set APP_SECRET to keep the secret apart from your data file. The app never shows your full key again. You can delete it at any time, and the AI features turn off.',
   privacyNoKey: 'Without a key, the budget, CSV import, and rules still work. Nothing is sent to an AI company.'

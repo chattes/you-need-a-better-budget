@@ -6,7 +6,14 @@ import { streamSSE } from 'hono/streaming';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { chatToday } from '../chat/tools.ts';
-import { addDailyUsed, dailyUsed, dayKey, type ImportCaps } from '../import/caps.ts';
+import {
+  addDailyUsed,
+  addSummaryRefresh,
+  dailyUsed,
+  dayKey,
+  summaryRefreshesUsed,
+  type ImportCaps
+} from '../import/caps.ts';
 import { getLlmConfig, getProviderSettings, KeyUnreadableError } from '../llm/config.ts';
 import {
   createProvider,
@@ -20,6 +27,13 @@ import { readSummaryCache, summaryDataHash, writeSummaryCache, SUMMARY_KEY } fro
 import { SUMMARY_MAX_TOKENS, SUMMARY_SYSTEM, summaryUserTurn } from './prompt.ts';
 
 const REFRESH_BODY_LIMIT_BYTES = 4 * 1024;
+
+/** Same data as the last good summary: a new refresh is refused until this much time has passed. Changed data is not held back. */
+export const SUMMARY_COOLDOWN_MS = 60_000;
+/** Summary refreshes per day, counted per AI call started. Keeps the summary from using up the shared daily token cap. */
+export const SUMMARY_DAILY_REFRESHES = 20;
+/** The end markers that mean the answer finished on its own. Anything else (length, max_tokens, none) is cut short. */
+const COMPLETE_STOP_REASONS = new Set(['end_turn', 'stop']);
 
 /** Rough token count from characters (4 characters about 1 token), the same rule as the chat and import code. */
 const estimateTokens = (chars: number): number => Math.ceil(chars / 4);
@@ -116,8 +130,24 @@ export function summaryRoutes(deps: SummaryDeps): Hono {
       const today = chatToday(parsed.data.client_date, now);
       const input = summaryInputOf(loadSummaryFacts(db, today));
       const hash = summaryDataHash(input, settings.provider, settings.model);
+      // Same numbers as the last good summary, and that one is fresh: refuse, no AI call.
+      const last = readSummaryCache(db);
+      const sinceLast = last ? now.getTime() - Date.parse(last.created_at) : Number.NaN;
+      if (last && last.data_hash === hash && sinceLast >= 0 && sinceLast < SUMMARY_COOLDOWN_MS) {
+        return fail(c, 409, 'too_soon', 'Your summary was just updated. Try again in a minute.');
+      }
+      if (summaryRefreshesUsed(db, dayKey(now)) >= SUMMARY_DAILY_REFRESHES) {
+        return fail(
+          c,
+          429,
+          'cap_reached',
+          `You reached today's limit of ${SUMMARY_DAILY_REFRESHES} summary updates. Try again tomorrow.`
+        );
+      }
+
       const userTurn = summaryUserTurn(JSON.stringify(input));
       const provider = makeProvider(settings);
+      addSummaryRefresh(db, dayKey(now), now);
       running.add(SUMMARY_KEY);
 
       const reply = streamSSE(c, async (stream) => {
@@ -133,6 +163,7 @@ export function summaryRoutes(deps: SummaryDeps): Hono {
         };
 
         let answer = '';
+        let stopReason: string | undefined;
         let usage: { inputTokens: number; outputTokens: number } | null = null;
         try {
           for await (const ev of provider.chat({
@@ -149,6 +180,7 @@ export function summaryRoutes(deps: SummaryDeps): Hono {
               await emit('text_delta', { text: ev.text });
             } else if (ev.type === 'done') {
               usage = { inputTokens: ev.inputTokens, outputTokens: ev.outputTokens };
+              stopReason = ev.stopReason;
             }
           }
           if (abort.signal.aborted) return; // The browser left. A partial text is not saved.
@@ -158,6 +190,11 @@ export function summaryRoutes(deps: SummaryDeps): Hono {
               code: 'provider_error',
               message: 'The AI sent no summary. Try again.'
             });
+            return;
+          }
+          // Only a finished answer is saved. A cut-off one keeps the old text.
+          if (!stopReason || !COMPLETE_STOP_REASONS.has(stopReason)) {
+            await emit('error', { code: 'incomplete', message: 'The answer was cut short. Try again.' });
             return;
           }
           const createdAt = deps.now().toISOString();

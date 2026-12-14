@@ -53,3 +53,22 @@ export function addDailyUsed(db: DatabaseSync, day: string, tokens: number, now:
      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
   ).run(usageKey(day), String(next), now.toISOString());
 }
+
+// Summary refreshes per day. Counted per AI call started (failed calls count too), in the same settings table.
+function summaryUsageKey(day: string): string {
+  return `summary_refresh_${day}`;
+}
+
+export function summaryRefreshesUsed(db: DatabaseSync, day: string): number {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(summaryUsageKey(day));
+  const n = Number(row?.value ?? 0);
+  return Number.isSafeInteger(n) ? n : 0;
+}
+
+export function addSummaryRefresh(db: DatabaseSync, day: string, now: Date): void {
+  const next = summaryRefreshesUsed(db, day) + 1;
+  db.prepare(
+    `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+  ).run(summaryUsageKey(day), String(next), now.toISOString());
+}

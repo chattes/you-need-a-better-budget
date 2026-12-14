@@ -14,6 +14,7 @@ export const SUMMARY_SYSTEM = [
   'Say what is going well first. Then name the one thing to watch.',
   'Use only the numbers in the data. Copy each number exactly as it is written there, for example $1,234.00.',
   'Do not work out or guess any number. Do not add numbers together.',
+  'left_to_budget is the money not given to a category. over_planned is how much more the budget asks for than the income. If over_planned is not $0.00, say so and copy that amount.',
   'If you use a money word, explain it in a few words.',
   'Never give legal, tax or investment advice. Suggest a person they trust for those.',
   'Write plain text only: no lists, no headings, no bold text.',

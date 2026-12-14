@@ -43,6 +43,19 @@ export function firstRunSteps(input: FirstRunInput): FirstRunStep[] {
   return order.map((id) => ({ id, done: done[id], enabled: enabled[id], current: id === currentId }));
 }
 
+/**
+ * Is the guide dismissed? The local copy wins when it is set. When it is not, the server copy counts, and a
+ * server "true" is saved locally too. A server that could not be read (undefined) counts as not dismissed.
+ */
+export function dismissedFrom(
+  local: string | null,
+  server: string | null | undefined
+): { dismissed: boolean; saveLocally: boolean } {
+  if (local !== null) return { dismissed: local === 'true', saveLocally: false };
+  if (server === 'true') return { dismissed: true, saveLocally: true };
+  return { dismissed: false, saveLocally: false };
+}
+
 /** The guide shows until the user dismisses it or uses step 4. */
 export function firstRunVisible(input: Pick<FirstRunInput, 'dismissed'>): boolean {
   return !input.dismissed;

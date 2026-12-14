@@ -18,7 +18,8 @@ export interface ToolDef {
 export type ProviderEvent =
   | { type: 'text_delta'; text: string }
   | { type: 'tool_call'; id: string; name: string; input: unknown }
-  | { type: 'done'; inputTokens: number; outputTokens: number; estimated: boolean };
+  // stopReason is the provider's end marker (anthropic stop_reason, openai finish_reason). Missing = no marker seen.
+  | { type: 'done'; inputTokens: number; outputTokens: number; estimated: boolean; stopReason?: string };
 
 export interface ChatRequest {
   system: string;
@@ -351,7 +352,7 @@ async function* anthropicJson(res: Response, estimatedInput: number): AsyncGener
     }
   }
   const usage = asObject(body.usage);
-  yield finalUsage(asNumber(usage.input_tokens), asNumber(usage.output_tokens), estimatedInput, outChars);
+  yield finalUsage(asNumber(usage.input_tokens), asNumber(usage.output_tokens), estimatedInput, outChars, asString(body.stop_reason));
 }
 
 async function* anthropicStream(res: Response, estimatedInput: number): AsyncGenerator<ProviderEvent> {
@@ -359,6 +360,7 @@ async function* anthropicStream(res: Response, estimatedInput: number): AsyncGen
   let inputTokens: number | null = null;
   let outputTokens: number | null = null;
   let outChars = 0;
+  let stopReason = '';
 
   for await (const data of sseData(res)) {
     const ev = parseJsonObject(data);
@@ -396,6 +398,7 @@ async function* anthropicStream(res: Response, estimatedInput: number): AsyncGen
       }
       case 'message_delta':
         outputTokens = asNumber(asObject(ev.usage).output_tokens) ?? outputTokens;
+        stopReason = asString(asObject(ev.delta).stop_reason) || stopReason;
         break;
       case 'error':
         throw new ProviderError('provider_error', null);
@@ -403,7 +406,7 @@ async function* anthropicStream(res: Response, estimatedInput: number): AsyncGen
         break;
     }
   }
-  yield finalUsage(inputTokens, outputTokens, estimatedInput, outChars);
+  yield finalUsage(inputTokens, outputTokens, estimatedInput, outChars, stopReason);
 }
 
 // ---------- openai_compatible ----------
@@ -463,6 +466,7 @@ async function* openAiJson(res: Response, estimatedInput: number): AsyncGenerato
   const first = asArray(body.choices)[0];
   if (first === undefined) throw badResponse();
   const message = asObject(asObject(first).message);
+  const finishReason = asString(asObject(first).finish_reason);
   const text = asString(message.content);
   const toolCalls = asArray(message.tool_calls);
   // No text and no tool call means there is no answer to show.
@@ -474,7 +478,7 @@ async function* openAiJson(res: Response, estimatedInput: number): AsyncGenerato
     yield { type: 'tool_call', id: asString(c.id), name: asString(fn.name), input: parseToolInput(asString(fn.arguments)) };
   }
   const usage = asObject(body.usage);
-  yield finalUsage(asNumber(usage.prompt_tokens), asNumber(usage.completion_tokens), estimatedInput, text.length);
+  yield finalUsage(asNumber(usage.prompt_tokens), asNumber(usage.completion_tokens), estimatedInput, text.length, finishReason);
 }
 
 async function* openAiStream(res: Response, estimatedInput: number): AsyncGenerator<ProviderEvent> {
@@ -482,6 +486,7 @@ async function* openAiStream(res: Response, estimatedInput: number): AsyncGenera
   let inputTokens: number | null = null;
   let outputTokens: number | null = null;
   let outChars = 0;
+  let finishReason = '';
 
   for await (const data of sseData(res)) {
     if (data === '[DONE]') break;
@@ -493,6 +498,7 @@ async function* openAiStream(res: Response, estimatedInput: number): AsyncGenera
       outputTokens = asNumber(usage.completion_tokens) ?? outputTokens;
     }
     for (const choice of asArray(ev.choices)) {
+      finishReason = asString(asObject(choice).finish_reason) || finishReason;
       const delta = asObject(asObject(choice).delta);
       const text = asString(delta.content);
       if (text) {
@@ -516,7 +522,7 @@ async function* openAiStream(res: Response, estimatedInput: number): AsyncGenera
     const call = calls.get(index);
     if (call) yield { type: 'tool_call', id: call.id, name: call.name, input: parseToolInput(call.args) };
   }
-  yield finalUsage(inputTokens, outputTokens, estimatedInput, outChars);
+  yield finalUsage(inputTokens, outputTokens, estimatedInput, outChars, finishReason);
 }
 
 /** Real usage when the provider sent it. Otherwise chars / 4, marked estimated. */
@@ -525,6 +531,7 @@ function finalUsage(
   outputTokens: number | null,
   estimatedInput: number,
   outChars: number,
+  stopReason: string,
 ): ProviderEvent {
   const estimated = inputTokens === null || outputTokens === null;
   return {
@@ -532,5 +539,7 @@ function finalUsage(
     inputTokens: inputTokens ?? estimatedInput,
     outputTokens: outputTokens ?? estimateTokens(outChars),
     estimated,
+    // Only a real end marker is passed on. Empty means the provider sent none.
+    ...(stopReason ? { stopReason } : {}),
   };
 }

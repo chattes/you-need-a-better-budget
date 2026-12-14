@@ -56,6 +56,7 @@ function inputWith(
     income: money(facts.incomeCents, c),
     spent: money(facts.spentCents, c),
     left_to_budget: money(facts.leftCents, c),
+    over_planned: money(facts.overPlannedCents, c),
     biggest_spending: facts.biggestSpending
       ? { name: facts.biggestSpending.name, spent: money(facts.biggestSpending.spentCents, c) }
       : null,
