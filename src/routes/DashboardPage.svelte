@@ -7,10 +7,13 @@
   import { formatCents } from '$lib/domain/money';
   import { overBudget, receivedIncome, spentInMonth } from '$lib/domain/budget';
   import { expandScheduled } from '$lib/domain/scheduled';
-  import { addMonths, todayIso, monthRange, formatMonth } from '$lib/utils/date';
+  import { addMonths, currentMonth, todayIso, monthRange, formatMonth } from '$lib/utils/date';
   import Donut, { type Segment } from '$lib/components/ui/Donut.svelte';
   import MonthSwitcher from '$lib/components/ui/MonthSwitcher.svelte';
-  import OnboardingCard from '$lib/components/layout/OnboardingCard.svelte';
+  import FirstRunGuide from '$lib/components/layout/FirstRunGuide.svelte';
+  import SummaryCard from '$lib/components/dashboard/SummaryCard.svelte';
+  import { goalsStore } from '$lib/stores/goals.svelte';
+  import { buildSummaryFacts } from '$lib/domain/summary-facts';
   import Button from '$lib/components/ui/Button.svelte';
   import { sampleStore } from '$lib/stores/sample.svelte';
   import Dialog from '$lib/components/ui/Dialog.svelte';
@@ -134,6 +137,25 @@
   const extra = $derived(received - planned);
 
   // Empty budget: no accounts and no transactions yet. Shows the sample-data button even after onboarding is dismissed.
+  // Money summary: the same numbers as the cards below, built from the same shared functions (plan 10).
+  const summaryCurrency = $derived(accountsStore.accounts.find((a) => a.currency)?.currency ?? 'CAD');
+  const summaryFacts = $derived(
+    buildSummaryFacts(
+      {
+        accounts: accountsStore.accounts,
+        groups: categoriesStore.groups,
+        categories: categoriesStore.categories,
+        transactions: transactionsStore.transactions,
+        monthBudgets: budgetStore.monthBudgets,
+        incomePlans: budgetStore.incomePlans,
+        goals: goalsStore.goals
+      },
+      month,
+      todayIso(),
+      summaryCurrency
+    )
+  );
+
   const isEmpty = $derived(
     accountsStore.accounts.length === 0 && transactionsStore.transactions.length === 0 && !sampleStore.active
   );
@@ -154,7 +176,11 @@
   <MonthSwitcher />
 </header>
 
-<OnboardingCard />
+<FirstRunGuide />
+
+<div id="summary-card" class="summary-slot">
+  <SummaryCard facts={summaryFacts} sample={sampleStore.active} current={month === currentMonth()} />
+</div>
 
 {#if isEmpty}
   <section class="card empty" aria-label="Empty budget">
@@ -342,6 +368,9 @@
     margin: 0 0 var(--space-3);
   }
   .empty {
+    margin-bottom: var(--space-6);
+  }
+  .summary-slot {
     margin-bottom: var(--space-6);
   }
   .empty-actions {

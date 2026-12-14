@@ -7,6 +7,7 @@ import { getLlmConfig } from './llm/config.ts';
 import { llmRoutes } from './llm/routes.ts';
 import { importRoutes } from './import/routes.ts';
 import { chatRoutes } from './chat/routes.ts';
+import { summaryRoutes } from './summary/routes.ts';
 import { readCaps, type ImportCaps } from './import/caps.ts';
 import { DEFAULT_ROW_LIMITS, type RowLimits } from './import/pipeline.ts';
 import type { ChatProvider, FetchLike, ProviderSettings } from './llm/providers.ts';
@@ -97,6 +98,18 @@ export function createApp(deps: AppDeps): Hono {
   app.route(
     '/api/chat',
     chatRoutes({
+      db: deps.db,
+      kek: deps.kek,
+      now: deps.now ?? (() => new Date()),
+      caps: deps.importCaps ?? readCaps(),
+      fetch: deps.llmFetch,
+      providerFactory: deps.llmProviderFactory,
+    }),
+  );
+
+  app.route(
+    '/api/summary',
+    summaryRoutes({
       db: deps.db,
       kek: deps.kek,
       now: deps.now ?? (() => new Date()),

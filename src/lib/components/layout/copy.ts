@@ -1,0 +1,27 @@
+// Words in the first-run guide. Written for a 6th grader: short words, short sentences.
+export const FIRST_RUN_COPY = {
+  heading: 'Start here',
+  intro: 'Four steps. You can do them in any order, and skip the ones you have done.',
+  progress: '{done} of {total} steps done',
+  step1Title: 'Make your household account',
+  step1Text: 'One account for your whole family. You can add more later.',
+  step1Name: 'Account name',
+  step1Type: 'Account type',
+  step1Save: 'Create account',
+  step1Done: 'Your household account is ready.',
+  step1Failed: 'The account could not be saved. Check that the server is running and try again.',
+  step2Title: 'Add your bank and card statements',
+  step2Text: 'Use CSV, OFX or PDF files. You can add many files at once.',
+  step2Button: 'Go to Import',
+  step3Title: 'Check the list and approve',
+  step3Text: 'Look at each row. Fix any mistakes, then approve the rows.',
+  step3Continue: 'Continue your import',
+  step3Button: 'Open Import',
+  step3Locked: 'Add your statements first.',
+  step4Title: 'Read your summary',
+  step4Text: 'See what is happening with your money, in plain words.',
+  step4Button: 'Show my summary',
+  sample: 'Try with sample data',
+  sampleHint: 'Fake numbers for a test budget. Every part works.',
+  dismiss: 'I know my way around'
+} as const;

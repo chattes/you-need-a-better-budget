@@ -21,7 +21,7 @@ describe('health, state and login guard', () => {
       server_time: string;
     };
     expect(body.ok).toBe(true);
-    expect(body.schema_version).toBe(5);
+    expect(body.schema_version).toBe(6);
     expect(Number.isNaN(Date.parse(body.server_time))).toBe(false);
   });
 

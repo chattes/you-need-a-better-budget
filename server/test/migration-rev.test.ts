@@ -38,7 +38,7 @@ describe('migration 2 on a database that already has migration 1 and rows', () =
       insert('goals', 'g1', '2026-01-01T00:00:00.000Z');
 
       expect(currentVersion(db)).toBe(1);
-      expect(migrate(db)).toBe(5);
+      expect(migrate(db)).toBe(6);
 
       const revs = ENTITY_NAMES.flatMap((table) =>
         (db.prepare(`SELECT id, rev FROM ${table}`).all() as Array<{ id: string; rev: number }>).map((row) => ({

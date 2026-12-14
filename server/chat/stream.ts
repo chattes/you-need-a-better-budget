@@ -5,7 +5,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { addDailyUsed, dailyUsed, dayKey, type ImportCaps } from '../import/caps.ts';
 import { ProviderError, type ChatMessage, type ChatProvider } from '../llm/providers.ts';
 import { buildSystemPrompt, wrapData } from './prompt.ts';
-import { currencyOf, localDay, runTool, TOOLS, toolInputSchema } from './tools.ts';
+import { currencyOf, runTool, TOOLS, toolInputSchema } from './tools.ts';
 
 export const MAX_TOOL_CALLS = 8;
 export const CHAT_MAX_TOKENS = 1024;
@@ -25,6 +25,8 @@ export type Emit = (event: string, data: Record<string, unknown>) => Promise<voi
 export interface ChatReplyOptions {
   db: DatabaseSync;
   now: Date;
+  /** The user's local day, YYYY-MM-DD (see chatToday in tools.ts). Used for the prompt and tool defaults. */
+  today: string;
   caps: ImportCaps;
   provider: ChatProvider;
   threadId: string;
@@ -33,32 +35,83 @@ export interface ChatReplyOptions {
   signal: AbortSignal;
 }
 
+/** One row to write. */
+export interface SaveRow {
+  id?: string;
+  threadId: string;
+  role: 'user' | 'assistant' | 'tool';
+  content: string;
+  toolJson?: string | null;
+  now: Date;
+}
+
+/**
+ * Runs fn inside BEGIN IMMEDIATE … COMMIT. If fn throws, everything it wrote is rolled back,
+ * so no half-saved turn is ever left behind.
+ */
+export function inTransaction<T>(db: DatabaseSync, fn: () => T): T {
+  db.exec('BEGIN IMMEDIATE');
+  let result: T;
+  try {
+    result = fn();
+    db.exec('COMMIT');
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // The original error is the one to report.
+    }
+    throw err;
+  }
+  return result;
+}
+
+/** Inserts rows and bumps each thread's updated_at. Call inside inTransaction. Returns the row ids. */
+function insertRows(db: DatabaseSync, rows: SaveRow[]): string[] {
+  const ids: string[] = [];
+  for (const row of rows) {
+    const id = row.id ?? randomUUID();
+    db.prepare(
+      'INSERT INTO chat_messages (id, thread_id, role, content, tool_json, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run(id, row.threadId, row.role, row.content, row.toolJson ?? null, row.now.toISOString());
+    db.prepare('UPDATE chat_threads SET updated_at = ? WHERE id = ?').run(
+      row.now.toISOString(),
+      row.threadId
+    );
+    ids.push(id);
+  }
+  return ids;
+}
+
+/** Writes all rows in ONE transaction. Returns the row ids. */
+export function saveRows(db: DatabaseSync, rows: SaveRow[]): string[] {
+  return inTransaction(db, () => insertRows(db, rows));
+}
+
+/**
+ * The user's question, saved with the thread title (first question only), in ONE transaction.
+ * A failure in either write leaves neither.
+ */
+export function saveUserTurn(
+  db: DatabaseSync,
+  row: { threadId: string; content: string; now: Date; title: string | null }
+): string {
+  return inTransaction(db, () => {
+    if (row.title !== null) {
+      db.prepare('UPDATE chat_threads SET title = ? WHERE id = ?').run(row.title, row.threadId);
+    }
+    return insertRows(db, [{ threadId: row.threadId, role: 'user', content: row.content, now: row.now }])[0]!;
+  });
+}
+
 export interface ReplyFailure {
   code: string;
   message: string;
 }
 
-/** The text a row stored for the user message, title and history. */
-export function saveMessage(
-  db: DatabaseSync,
-  row: {
-    threadId: string;
-    role: 'user' | 'assistant' | 'tool';
-    content: string;
-    toolJson?: string | null;
-    now: Date;
-    id?: string;
-  }
-): string {
-  const id = row.id ?? randomUUID();
-  db.prepare(
-    'INSERT INTO chat_messages (id, thread_id, role, content, tool_json, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-  ).run(id, row.threadId, row.role, row.content, row.toolJson ?? null, row.now.toISOString());
-  db.prepare('UPDATE chat_threads SET updated_at = ? WHERE id = ?').run(
-    row.now.toISOString(),
-    row.threadId
-  );
-  return id;
+/** One row, in its own transaction. */
+export function saveMessage(db: DatabaseSync, row: SaveRow): string {
+  return saveRows(db, [row])[0]!;
 }
 
 /** The last messages the model sees: user and assistant text only. Tool rows stay server-side. */
@@ -84,11 +137,16 @@ function summaryOf(text: string): string {
   return Array.from(text).slice(0, 500).join('');
 }
 
+/** Rough token count from characters (same rule as the providers' estimates: 4 characters ≈ 1 token). */
+function estimateTokens(chars: number): number {
+  return Math.ceil(chars / 4);
+}
+
 /** Replies for one user message. Streams text and tool events, then saves the answer (or a stopped partial). */
 export async function runChatReply(opts: ChatReplyOptions): Promise<void> {
   const { db, provider, threadId, emit, signal } = opts;
   const day = dayKey(opts.now);
-  const system = buildSystemPrompt({ today: localDay(opts.now), currency: currencyOf(db) });
+  const system = buildSystemPrompt({ today: opts.today, currency: currencyOf(db) });
   const toolDefs = TOOLS.map((t) => ({
     name: t.name,
     description: t.description,
@@ -103,6 +161,8 @@ export async function runChatReply(opts: ChatReplyOptions): Promise<void> {
   let outputTokens = 0;
   let limitNoteSent = false;
   let failure: ReplyFailure | null = null;
+  // Tool rows wait here and are written with the final answer, in one transaction.
+  const toolRows: SaveRow[] = [];
 
   await emit('message_start', { message_id: messageId });
 
@@ -123,30 +183,45 @@ export async function runChatReply(opts: ChatReplyOptions): Promise<void> {
       }
 
       const calls: Array<{ id: string; name: string; input: unknown }> = [];
+      const toolDefsForRound = toolsOn ? toolDefs : [];
       let roundIn = 0;
       let roundOut = 0;
-      for await (const ev of provider.chat({
-        system,
-        messages,
-        tools: toolsOn ? toolDefs : [],
-        stream: true,
-        maxTokens: CHAT_MAX_TOKENS,
-        signal
-      })) {
-        if (signal.aborted) break;
-        if (ev.type === 'text_delta') {
-          text += ev.text;
-          await emit('text_delta', { text: ev.text });
-        } else if (ev.type === 'tool_call') {
-          calls.push({ id: ev.id, name: ev.name, input: ev.input });
-        } else {
-          roundIn += ev.inputTokens;
-          roundOut += ev.outputTokens;
+      let roundText = '';
+      let roundToolChars = 0;
+      let roundUsage = false;
+      const roundInputChars = JSON.stringify({ system, messages, tools: toolDefsForRound }).length;
+      try {
+        for await (const ev of provider.chat({
+          system,
+          messages,
+          tools: toolDefsForRound,
+          stream: true,
+          maxTokens: CHAT_MAX_TOKENS,
+          signal
+        })) {
+          if (signal.aborted) break;
+          if (ev.type === 'text_delta') {
+            text += ev.text;
+            roundText += ev.text;
+            await emit('text_delta', { text: ev.text });
+          } else if (ev.type === 'tool_call') {
+            calls.push({ id: ev.id, name: ev.name, input: ev.input });
+            roundToolChars += JSON.stringify(ev.input ?? {}).length;
+          } else {
+            roundIn += ev.inputTokens;
+            roundOut += ev.outputTokens;
+            roundUsage = true;
+          }
         }
+      } finally {
+        // Count the round even when it was stopped or failed. The provider sends usage only at the
+        // end, so without it we estimate from characters and the daily cap still moves.
+        const inTokens = roundUsage ? roundIn : estimateTokens(roundInputChars);
+        const outTokens = roundUsage ? roundOut : estimateTokens(roundText.length + roundToolChars);
+        inputTokens += inTokens;
+        outputTokens += outTokens;
+        addDailyUsed(db, day, inTokens + outTokens, opts.now);
       }
-      inputTokens += roundIn;
-      outputTokens += roundOut;
-      addDailyUsed(db, day, roundIn + roundOut, opts.now);
 
       if (signal.aborted || calls.length === 0 || !toolsOn) break;
 
@@ -172,11 +247,11 @@ export async function runChatReply(opts: ChatReplyOptions): Promise<void> {
         }
         toolCalls++;
         await emit('tool_call', { id: callId, name: call.name, input });
-        const outcome = runTool(call.name, input, { db, now: opts.now });
+        const outcome = runTool(call.name, input, { db, now: opts.now, today: opts.today });
         const body = outcome.ok
           ? JSON.stringify(outcome.result)
           : JSON.stringify({ error: outcome.error });
-        saveMessage(db, {
+        toolRows.push({
           threadId,
           role: 'tool',
           content: body,
@@ -212,23 +287,30 @@ export async function runChatReply(opts: ChatReplyOptions): Promise<void> {
 
   if (signal.aborted) {
     const partial = text.trimEnd();
-    saveMessage(db, {
-      id: messageId,
-      threadId,
-      role: 'assistant',
-      content: partial === '' ? '[stopped]' : `${partial} [stopped]`,
-      now: opts.now
-    });
+    saveRows(db, [
+      ...toolRows,
+      {
+        id: messageId,
+        threadId,
+        role: 'assistant',
+        content: partial === '' ? '[stopped]' : `${partial} [stopped]`,
+        now: opts.now
+      }
+    ]);
     return;
   }
 
   if (failure) {
+    if (toolRows.length > 0) saveRows(db, toolRows);
     await emit('error', { code: failure.code, message: failure.message });
     return;
   }
 
   const answer = text.trim() === '' ? NO_ANSWER_TEXT : text.trim();
-  saveMessage(db, { id: messageId, threadId, role: 'assistant', content: answer, now: opts.now });
+  saveRows(db, [
+    ...toolRows,
+    { id: messageId, threadId, role: 'assistant', content: answer, now: opts.now }
+  ]);
   await emit('message_done', {
     message_id: messageId,
     input_tokens: inputTokens,

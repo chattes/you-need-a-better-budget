@@ -306,7 +306,7 @@ Auth: none in v1. With `AUTH_REQUIRED=true` the server refuses to start (section
 | POST | `/api/chat/threads` | `{ "title?" }` | 201 `{ id, title, created_at }` | |
 | GET | `/api/chat/threads/:id` | none | `{ id, title, messages: [{ id, role: "user\|assistant", content, created_at }] }` | Tool rows stay server-side. |
 | DELETE | `/api/chat/threads/:id` | none | `{ "deleted": true }` | Soft delete. |
-| POST | `/api/chat/threads/:id/messages` | `{ "content" }` (max 2000 chars) | SSE (5.8) | Saves both messages. Max 8 tool calls per reply. |
+| POST | `/api/chat/threads/:id/messages` | `{ "content", "client_date?" }` (content max 2000 chars; client_date = browser's local YYYY-MM-DD) | SSE (5.8) | Saves both messages. Max 8 tool calls per reply. "Today" = `client_date` if it is a real date within ±1 day of the server's UTC date, else the server's UTC date; it sets the prompt date and every tool's today. |
 
 ### 5.7 Dashboard summary
 
@@ -469,6 +469,7 @@ Summary
 - `data_hash = sha256(canonical JSON of input + provider + model)`.
 - `GET /api/summary` returns cached text, "Updated <date>", and `stale`. If stale: "Your numbers changed. Refresh for a new summary."
 - Refresh only on click (no background AI calls).
+- Decision (phase e, user): when the Dashboard opens, AI regenerates once if the text is stale or missing, at most every 30 minutes, never in sample mode. The last run time is a local setting (`summary_last_auto`). Refresh on click is unchanged.
 - No key: card reads "Add an AI key in Settings to get a plain summary."
 
 First-run guide (Dashboard empty state, `OnboardingCard.svelte`)

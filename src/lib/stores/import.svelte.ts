@@ -1,14 +1,19 @@
 // Svelte wrapper for the statement import wizard. The logic lives in import-flow.ts (testable).
 import * as client from '$lib/api/import-client';
-import { syncNow } from '$lib/storage/sync';
+import { flushOutbox, syncNow } from '$lib/storage/sync';
 import type { AccountType } from '$lib/domain/types';
 import { accountsStore } from './accounts.svelte';
 import { sampleStore } from './sample.svelte';
-import { ImportFlow, type FlowState } from './import-flow';
+import { ImportFlow, createBatchAfterFlush, type FlowState } from './import-flow';
 
 const flow = new ImportFlow({
   api: {
-    createBatch: (files, defaultAccountId) => client.createBatch(files, defaultAccountId),
+    // Send queued changes (a new account) before the batch, so the server knows the account.
+    createBatch: (files, defaultAccountId) =>
+      createBatchAfterFlush(
+        () => flushOutbox(),
+        () => client.createBatch(files, defaultAccountId)
+      ),
     getBatch: (id) => client.getBatch(id),
     categorize: (id, handlers) => client.categorize(id, handlers),
     getRows: (id, query) => client.getRows(id, query),

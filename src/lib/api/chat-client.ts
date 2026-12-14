@@ -96,19 +96,26 @@ export function toChatEvent(event: string, data: unknown): ChatStreamEvent | nul
   }
 }
 
+/** The browser's local calendar day, YYYY-MM-DD (not UTC). The server uses it as "today". */
+export function localDate(now: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
 /**
  * Sends one question and yields the reply's events as they arrive.
+ * The body carries `client_date` (the local day) so "today" matches the user's clock.
  * Throws ApiError (409 ai_not_configured, 409 conflict, 429 cap_reached, 400 invalid_input) before any event when the server refuses.
  * An AbortSignal stops the stream with an AbortError.
  */
 export async function* sendMessage(
   threadId: string,
   content: string,
-  options: { signal?: AbortSignal; fetcher?: Fetcher } = {}
+  options: { signal?: AbortSignal; fetcher?: Fetcher; clientDate?: string } = {}
 ): AsyncGenerator<ChatStreamEvent> {
   const stream = streamSse(`/chat/threads/${encodeURIComponent(threadId)}/messages`, {
     method: 'POST',
-    body: { content },
+    body: { content, client_date: options.clientDate ?? localDate() },
     signal: options.signal,
     fetcher: options.fetcher
   });

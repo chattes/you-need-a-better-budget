@@ -145,7 +145,7 @@ export const COPY = {
   loadRowsFailed: 'The rows did not load. Try again.',
   commitBlocked: 'Some items still need a look. Fix them first.',
   pickAccountFirst: 'Pick an account first.',
-  pickCategoryAgain: 'That category was not found. Pick another category.',
+  pickCategoryAgain: 'We could not find that category. Pick a different one.',
 } as const;
 
 export const ACCOUNT_TYPE_LABELS: Record<string, string> = {

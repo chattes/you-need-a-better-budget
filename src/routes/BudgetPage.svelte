@@ -12,6 +12,7 @@
   import MonthSwitcher from '$lib/components/ui/MonthSwitcher.svelte';
   import Card from '$lib/components/ui/Card.svelte';
   import Button from '$lib/components/ui/Button.svelte';
+  import Jargon from '$lib/components/ui/Jargon.svelte';
   import { MoreVertical } from 'lucide-svelte';
 
   const PAY_LABEL: Record<PayFrequency, string> = {
@@ -116,7 +117,7 @@
     {#if progress.over > 0}
       <span class="neg">{formatCents(progress.over)} over budget</span>
     {:else}
-      <span class="sub">{formatCents(progress.left)} left to budget</span>
+      <span class="sub">{formatCents(progress.left)} <Jargon term="Left to budget" /></span>
     {/if}
   </Card>
 

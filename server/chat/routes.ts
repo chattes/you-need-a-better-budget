@@ -13,7 +13,8 @@ import {
   type FetchLike,
   type ProviderSettings
 } from '../llm/providers.ts';
-import { runChatReply, saveMessage, type Emit } from './stream.ts';
+import { runChatReply, saveUserTurn, type Emit } from './stream.ts';
+import { chatToday } from './tools.ts';
 
 export const MAX_MESSAGE_CHARS = 2000;
 export const MAX_MESSAGES_PER_THREAD = 200;
@@ -40,7 +41,8 @@ function fail(c: Context, status: ErrorStatus, code: string, message: string) {
 }
 
 const CreateBody = z.strictObject({ title: z.string().trim().max(80).optional() });
-const SendBody = z.strictObject({ content: z.string() });
+// client_date: the browser's local day, YYYY-MM-DD. The server checks it (chatToday).
+const SendBody = z.strictObject({ content: z.string(), client_date: z.string().max(10).optional() });
 
 /** The first 40 characters of text, counted by character (no half emoji). */
 export function titleFrom(text: string): string {
@@ -222,6 +224,7 @@ export function chatRoutes(deps: ChatDeps): Hono {
         return fail(c, 409, 'ai_not_configured', 'Chat needs an AI key. Add one in Settings > AI.');
 
       const now = deps.now();
+      const today = chatToday(parsed.data.client_date, now);
       if (dailyUsed(db, dayKey(now)) >= deps.caps.dailyTokenCap) {
         return fail(c, 429, 'cap_reached', 'The daily AI limit is reached. Try again tomorrow.');
       }
@@ -230,17 +233,17 @@ export function chatRoutes(deps: ChatDeps): Hono {
       const userCount = db
         .prepare("SELECT COUNT(*) AS n FROM chat_messages WHERE thread_id = ? AND role = 'user'")
         .get(threadId);
-      if (Number(userCount?.n ?? 0) === 0) {
-        db.prepare('UPDATE chat_threads SET title = ? WHERE id = ?').run(
-          titleFrom(content),
-          threadId
-        );
-      }
       const provider = makeProvider(settings);
-      saveMessage(db, { threadId, role: 'user', content, now });
+      // The question and the title (first question only) are written in one transaction.
+      saveUserTurn(db, {
+        threadId,
+        content,
+        now,
+        title: Number(userCount?.n ?? 0) === 0 ? titleFrom(content) : null
+      });
       running.add(threadId);
 
-      return streamSSE(c, async (stream) => {
+      const reply = streamSSE(c, async (stream) => {
         const abort = new AbortController();
         const stop = () => abort.abort();
         // Browser left: stop the provider call. The partial answer is saved by runChatReply.
@@ -256,7 +259,8 @@ export function chatRoutes(deps: ChatDeps): Hono {
         try {
           await runChatReply({
             db,
-            now: deps.now(),
+            now,
+            today,
             caps: deps.caps,
             provider,
             threadId,
@@ -274,6 +278,11 @@ export function chatRoutes(deps: ChatDeps): Hono {
           running.delete(threadId);
         }
       });
+      // Stop proxies (nginx) from holding the stream back: no buffering, no caching, no transforms.
+      // Set after streamSSE, which writes its own Cache-Control.
+      reply.headers.set('X-Accel-Buffering', 'no');
+      reply.headers.set('Cache-Control', 'no-cache, no-transform');
+      return reply;
     }
   );
 

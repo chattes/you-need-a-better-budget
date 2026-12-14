@@ -31,7 +31,7 @@ import {
   toolInputSchema,
   type ToolContext
 } from '../chat/tools.ts';
-import { CHAT_NOW, entityFingerprint, seedBudget, seedTxn } from './chat-helpers.ts';
+import { CHAT_NOW, CHAT_TODAY, entityFingerprint, seedBudget, seedTxn } from './chat-helpers.ts';
 import { makeTestDb, type TestDb } from './helpers.ts';
 import { seed } from './import-helpers.ts';
 
@@ -62,7 +62,7 @@ describe('chat tools (read-only, numbers from the shared domain)', () => {
   beforeEach(() => {
     t = makeTestDb();
     seedBudget(t.db);
-    ctx = { db: t.db, now: CHAT_NOW };
+    ctx = { db: t.db, now: CHAT_NOW, today: CHAT_TODAY };
   });
 
   afterEach(() => t.close());
@@ -217,6 +217,90 @@ describe('chat tools (read-only, numbers from the shared domain)', () => {
     expect(one.total_budgeted).toBeUndefined();
     const none = call('budget_status', { month: MONTH, category_name: 'Boats' });
     expect(none).toEqual({ month: MONTH, found: false, message: 'No category has that name.' });
+  });
+
+  // Hand-built numbers. Typed in from the seedBudget comments and rows (synthetic data, December 2026),
+  // NOT computed by the code under test. Cents. A wrong domain function fails these even if it
+  // agrees with itself.
+  //   Income 3,000.00 (6 Dec). Spent: groceries 85.00 (3 Dec), dining 42.00 (5 Dec) + 10.00 (8 Dec).
+  //   Excluded: 50.00 transfer (7 Dec), 77.00 deleted row (9 Dec), November rows.
+  //   Budgets: Groceries 600.00, Dining 200.00, Rent 1,500.00 (monthly, starts fresh). Planned income 3,000.00.
+  //   Chequing 5,000.00; Visa owed 200.00.
+  it('hand-built: get_summary for December: earned 300000, spent 13700, saved 286300, planned 300000', () => {
+    const out = call('get_summary', { month: MONTH }) as Record<string, { cents: number }>;
+    expect(out.earned!.cents).toBe(300_000);
+    expect(out.spent!.cents).toBe(13_700);
+    expect(out.saved!.cents).toBe(286_300);
+    expect(out.planned_income!.cents).toBe(300_000);
+  });
+
+  it('hand-built: spending_by_category for December: total 13700, Groceries 8500, Dining 5200, nothing unlisted', () => {
+    const out = call('spending_by_category', { start: '2026-12-01', end: '2026-12-31' }) as {
+      total_spent: { cents: number };
+      rows: Array<{ name: string; spent: { cents: number } }>;
+      spent_not_in_list: { cents: number };
+    };
+    expect(out.total_spent.cents).toBe(13_700);
+    expect(out.rows.find((r) => r.name === 'Groceries')!.spent.cents).toBe(8_500);
+    expect(out.rows.find((r) => r.name === 'Dining')!.spent.cents).toBe(5_200);
+    expect(out.spent_not_in_list.cents).toBe(0);
+  });
+
+  it('hand-built: budget_status for December: Groceries 60000/8500/51500, Dining 20000/5200/14800, Rent 150000/0/150000', () => {
+    const out = call('budget_status', { month: MONTH }) as {
+      rows: Array<{ name: string; budgeted: { cents: number }; spent: { cents: number }; left: { cents: number } }>;
+      total_budgeted: { cents: number };
+      left_to_budget: { cents: number };
+    };
+    const row = (name: string) => out.rows.find((r) => r.name === name)!;
+    expect([row('Groceries').budgeted.cents, row('Groceries').spent.cents, row('Groceries').left.cents]).toEqual([60_000, 8_500, 51_500]);
+    expect([row('Dining').budgeted.cents, row('Dining').spent.cents, row('Dining').left.cents]).toEqual([20_000, 5_200, 14_800]);
+    expect([row('Rent').budgeted.cents, row('Rent').spent.cents, row('Rent').left.cents]).toEqual([150_000, 0, 150_000]);
+    // 3,000.00 planned − 2,300.00 budgeted = 700.00 left to budget.
+    expect(out.total_budgeted.cents).toBe(230_000);
+    expect(out.left_to_budget.cents).toBe(70_000);
+  });
+
+  it('hand-built: net_worth today: assets 500000 (chequing), liabilities 20000 (Visa), net 480000', () => {
+    const out = call('net_worth', {}) as {
+      assets: { cents: number };
+      liabilities: { cents: number };
+      net_worth: { cents: number };
+    };
+    expect(out.assets.cents).toBe(500_000);
+    expect(out.liabilities.cents).toBe(20_000);
+    expect(out.net_worth.cents).toBe(480_000);
+  });
+
+  it('goals_progress: debt months match the Goals page payoff (APR interest), not ceil(remaining ÷ payment)', () => {
+    // Hand-set example: $2,000 owed, $500 paid → $1,500 left. APR 19.99%, min $50/mo, no extra.
+    // Goals page says "Debt-free in 42 months" (independent check: 42 months, $596.25 interest).
+    // Straight division would give 30. Expected values are hard-coded, not computed by the code under test.
+    seed(t.db, 'goals', 'goal-debt-example', {
+      name: 'Card example',
+      type: 'debt_payoff',
+      target_amount: 200_000,
+      saved_so_far: 50_000,
+      monthly_contribution: 5_000,
+      target_date: null,
+      description: '',
+      linked_account_id: null,
+      linked_category_id: null,
+      debt_apr: 1999,
+      debt_min_payment: 5_000,
+      payoff_strategy: 'avalanche',
+      created_at: '2026-01-01T00:00:00.000Z',
+      device_id: 'test'
+    });
+    const out = call('goals_progress', {}) as {
+      debt_payoff?: { debt_free_in_months: number; estimated_interest: { cents: number } };
+      rows: Array<{ name: string; kind: string; months_left: number | null }>;
+    };
+    const row = out.rows.find((r) => r.name === 'Card example')!;
+    expect(row.kind).toBe('debt');
+    expect(row.months_left).toBe(42);
+    expect(out.debt_payoff!.debt_free_in_months).toBe(42);
+    expect(out.debt_payoff!.estimated_interest.cents).toBe(59_625);
   });
 
   it('goals_progress: percent done comes from the shared goal function', () => {

@@ -8,6 +8,7 @@
   import Button from '$lib/components/ui/Button.svelte';
   import Dialog from '$lib/components/ui/Dialog.svelte';
   import Field from '$lib/components/ui/Field.svelte';
+  import Jargon from '$lib/components/ui/Jargon.svelte';
 
   let addOpen = $state(false);
   let planOpen = $state(false);
@@ -152,7 +153,7 @@
     {#each debts as g (g.id)}
       <article class="card">
         <div class="head"><strong>{g.name}</strong><span>{formatCents(debtBalance(g))}</span></div>
-        <p class="muted">APR {(g.debt_apr / 100).toFixed(2)}% • minimum {formatCents(g.debt_min_payment)}/mo</p>
+        <p class="muted"><Jargon term="APR" /> {(g.debt_apr / 100).toFixed(2)}% • minimum {formatCents(g.debt_min_payment)}/mo</p>
         {#if contributing === g.id}
           <form class="inline" onsubmit={(e) => { e.preventDefault(); void submitContribution(g); }}>
             <input inputmode="decimal" bind:value={contributeDollars} placeholder="Payment" aria-label="Payment amount" />

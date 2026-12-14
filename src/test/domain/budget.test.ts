@@ -192,6 +192,31 @@ describe('rollover (formula 7)', () => {
     expect(carriedBalance(c, txs, [], '2026-12', () => 450_000)).toBe(0);
     expect(categoryAvailable(c, txs, [], '2026-12', 450_000, 0)).toBe(10_000);
   });
+
+  it('idle months still add their budget: Dining $200/mo rolls over, Jan spent $10, Feb nothing → March carried $390', () => {
+    const dining = category({
+      name: 'Dining',
+      monthly_target: 20_000,
+      rollover_mode: 'rolls_over',
+      created_at: '2026-01-01T00:00:00.000Z'
+    });
+    const txs = [transaction({ category_id: dining.id, amount: -1_000, date: '2026-01-10' })];
+    // Jan: 200 − 10 = 190 carried. Feb (no rows): 190 + 200 = 390 carried.
+    expect(carriedBalance(dining, txs, [], '2026-03', () => 450_000)).toBe(39_000);
+    expect(categoryAvailable(dining, txs, [], '2026-03', 450_000, 39_000)).toBe(59_000);
+  });
+
+  it('budget starts at category creation even before any spending: created Jan, first spend Mar', () => {
+    const dining = category({
+      name: 'Dining',
+      monthly_target: 20_000,
+      rollover_mode: 'rolls_over',
+      created_at: '2026-01-01T00:00:00.000Z'
+    });
+    const txs = [transaction({ category_id: dining.id, amount: -5_000, date: '2026-03-05' })];
+    // Jan 200 + Feb 200 = 400 by end of Feb; Mar: 400 − 50 + 200 = 550 carried into Apr.
+    expect(carriedBalance(dining, txs, [], '2026-04', () => 450_000)).toBe(55_000);
+  });
 });
 
 describe('group budget (formula 8)', () => {

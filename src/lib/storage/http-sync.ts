@@ -25,8 +25,9 @@ export class HttpSyncClient implements SyncClient {
   async pull(sinceRev: number, cursor: string | null = null): Promise<PullPage> {
     const params = new URLSearchParams({ since_rev: String(sinceRev), limit: String(PULL_LIMIT) });
     if (cursor) params.set('cursor', cursor);
-    // Unique URL on every pull. public/sw.js answers a GET from its cache when the URL was seen
-    // before, so a repeated since_rev would get an old, empty answer. The server ignores this value.
+    // Unique URL on every pull. public/sw.js no longer caches /api/, but an old service worker
+    // (ynbb-v1) can still answer a repeated since_rev from its cache until it is replaced.
+    // The server ignores this value.
     params.set('nonce', crypto.randomUUID());
     const body = await apiJson<PullPage>(`/sync/pull?${params.toString()}`, {}, this.fetcher);
     // Without a revision the client cannot tell where to resume, so refuse the page.

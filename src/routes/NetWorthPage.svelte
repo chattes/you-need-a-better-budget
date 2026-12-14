@@ -11,6 +11,7 @@
   import Dialog from '$lib/components/ui/Dialog.svelte';
   import Field from '$lib/components/ui/Field.svelte';
   import TrendChart from '$lib/components/net-worth/TrendChart.svelte';
+  import Jargon from '$lib/components/ui/Jargon.svelte';
 
   const ASSET_KINDS: Array<{ value: AssetKind; label: string }> = [
     { value: 'cash', label: 'Cash' },
@@ -122,9 +123,9 @@
 </header>
 
 <div class="totals">
-  <Card><span class="label">Net worth</span><strong class="big" class:neg={current.net_worth < 0}>{formatCents(current.net_worth)}</strong></Card>
-  <Card><span class="label">Assets</span><strong class="big">{formatCents(current.assets)}</strong></Card>
-  <Card><span class="label">Liabilities</span><strong class="big">{formatCents(current.liabilities)}</strong></Card>
+  <Card><span class="label"><Jargon term="Net worth" /></span><strong class="big" class:neg={current.net_worth < 0}>{formatCents(current.net_worth)}</strong></Card>
+  <Card><span class="label"><Jargon term="Assets" /></span><strong class="big">{formatCents(current.assets)}</strong></Card>
+  <Card><span class="label"><Jargon term="Liabilities" /></span><strong class="big">{formatCents(current.liabilities)}</strong></Card>
 </div>
 
 <section class="trend">

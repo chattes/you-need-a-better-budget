@@ -6,8 +6,9 @@
   import { getHealth } from '$lib/storage/http-sync';
   import Card from '../ui/Card.svelte';
   import Button from '../ui/Button.svelte';
+  import { SERVER_COPY, fill } from './copy';
 
-  const OFFLINE_TEXT = 'Server not reachable, working offline';
+  const OFFLINE_TEXT = SERVER_COPY.offline;
 
   type Reach = 'checking' | 'up' | 'down';
   let reach = $state<Reach>('checking');
@@ -43,7 +44,7 @@
 
   async function handleSync() {
     if (sampleStore.active) {
-      message = 'Sample data is loaded. Clear it first, then sync.';
+      message = SERVER_COPY.sampleFirst;
       return;
     }
     working = true;
@@ -58,7 +59,7 @@
         syncStore.setStatus('offline', OFFLINE_TEXT);
         message = OFFLINE_TEXT;
       } else if (result.outcome === 'sample') {
-        message = 'Sample data is loaded. Clear it first, then sync.';
+        message = SERVER_COPY.sampleFirst;
         syncStore.setStatus('idle');
       } else {
         reach = 'up';
@@ -66,10 +67,10 @@
         lastSynced = await getLastSyncedAt();
         syncStore.setLastSyncedAt(lastSynced ?? new Date().toISOString());
         syncStore.setStatus('idle');
-        message = `Sync done. Got ${result.pulled} changes. Sent ${result.pushed}.`;
+        message = fill(SERVER_COPY.syncDone, { pulled: result.pulled, pushed: result.pushed });
       }
     } catch (e) {
-      const text = e instanceof Error ? e.message : 'Sync failed.';
+      const text = e instanceof Error ? e.message : SERVER_COPY.syncFailed;
       message = text;
       syncStore.setStatus('error', text);
     } finally {
@@ -81,55 +82,52 @@
 </script>
 
 <Card>
-  <h2>Server</h2>
-  <p class="muted">
-    Your budget is kept in this browser and in one file on your server, <code>budget.db</code>.
-    Sync copies changes both ways. The newest change wins.
-  </p>
+  <h2>{SERVER_COPY.server}</h2>
+  <p class="muted">{SERVER_COPY.intro}</p>
 
   <dl class="details">
-    <dt>Server</dt>
+    <dt>{SERVER_COPY.server}</dt>
     <dd>
       {#if reach === 'checking'}
-        Checking…
+        {SERVER_COPY.checking}
       {:else if reach === 'up'}
-        <span class="good">Connected</span>
+        <span class="good">{SERVER_COPY.connected}</span>
       {:else}
-        <span class="warn">Not reachable</span>
+        <span class="warn">{SERVER_COPY.notReachable}</span>
       {/if}
     </dd>
-    <dt>Last synced</dt>
-    <dd>{lastSynced ? new Date(lastSynced).toLocaleString() : 'Never'}</dd>
-    <dt>Waiting to send</dt>
-    <dd>{syncStore.pendingCount} {syncStore.pendingCount === 1 ? 'change' : 'changes'}</dd>
+    <dt>{SERVER_COPY.lastSynced}</dt>
+    <dd>{lastSynced ? new Date(lastSynced).toLocaleString() : SERVER_COPY.never}</dd>
+    <dt>{SERVER_COPY.notSentYet}</dt>
+    <dd>{syncStore.pendingCount} {syncStore.pendingCount === 1 ? SERVER_COPY.changeWord : SERVER_COPY.changesWord}</dd>
   </dl>
 
   {#if sampleStore.active}
-    <p class="note">Sync is paused while sample data is loaded.</p>
+    <p class="note">{SERVER_COPY.samplePaused}</p>
   {/if}
 
   <div class="actions">
-    <Button onclick={() => void handleSync()} disabled={working || sampleStore.active}>Sync now</Button>
-    <Button variant="secondary" onclick={() => void checkServer()} disabled={working}>Check server</Button>
+    <Button onclick={() => void handleSync()} disabled={working || sampleStore.active}>{SERVER_COPY.syncNow}</Button>
+    <Button variant="secondary" onclick={() => void checkServer()} disabled={working}>{SERVER_COPY.checkServer}</Button>
   </div>
 
   {#if message}<p class="message" role="status">{message}</p>{/if}
   {#each conflicts as conflict (conflict.entity + conflict.id)}
     <p class="conflict" role="alert">
-      Changed on another device ({conflict.entity}, {conflict.id.slice(0, 8)}…). Used the server version.
+      {fill(SERVER_COPY.changedElsewhere, { entity: conflict.entity, id: conflict.id.slice(0, 8) })}
     </p>
   {/each}
   {#if rejected.length > 0}
     <p class="warn" role="alert">
-      {rejected.length} {rejected.length === 1 ? 'change' : 'changes'} could not be saved: {rejectedReasons}
+      {fill(SERVER_COPY.notSaved, { count: rejected.length, reasons: rejectedReasons })}
     </p>
     <div class="actions">
-      <Button variant="secondary" onclick={() => void handleSync()} disabled={working || sampleStore.active}>Retry</Button>
+      <Button variant="secondary" onclick={() => void handleSync()} disabled={working || sampleStore.active}>{SERVER_COPY.retry}</Button>
     </div>
   {/if}
   {#each dropped as item (item.entity + item.id)}
     <p class="warn" role="alert">
-      One {item.entity} change was removed after 5 tries. Reason: {item.reason}
+      {fill(SERVER_COPY.dropped, { entity: item.entity, reason: item.reason })}
     </p>
   {/each}
 </Card>

@@ -12,6 +12,7 @@
     type LlmProvider
   } from '$lib/api/llm';
   import { ApiError, NetworkError } from '$lib/storage/api';
+  import { AI_COPY, fill } from './copy';
 
   let config = $state<LlmConfig | null>(null);
   let provider = $state<LlmProvider>('anthropic');
@@ -24,9 +25,9 @@
   let messageIsError = $state(false);
 
   function errorText(e: unknown): string {
-    if (e instanceof NetworkError) return 'Server not reachable. Check that the server is running.';
+    if (e instanceof NetworkError) return AI_COPY.serverUnreachable;
     if (e instanceof ApiError) return e.message;
-    return 'Something went wrong. Try again.';
+    return AI_COPY.somethingWrong;
   }
 
   function show(text: string, isError: boolean) {
@@ -66,7 +67,7 @@
       });
       apiKey = '';
       fillForm(saved);
-      show('Saved.', false);
+      show(AI_COPY.saved, false);
     } catch (e) {
       show(errorText(e), true);
     } finally {
@@ -79,7 +80,7 @@
     show('', false);
     try {
       const result = await testLlmConnection();
-      show(`Connection works. ${result.model} answered in ${result.latency_ms} ms.`, false);
+      show(fill(AI_COPY.connectionWorks, { model: result.model, ms: result.latency_ms }), false);
     } catch (e) {
       show(errorText(e), true);
     } finally {
@@ -94,7 +95,7 @@
       await deleteLlmConfig();
       apiKey = '';
       await load();
-      show('Key removed. AI features are off.', false);
+      show(AI_COPY.keyRemoved, false);
     } catch (e) {
       show(errorText(e), true);
     } finally {
@@ -105,37 +106,34 @@
 
 <Card>
   <h2>AI</h2>
-  <p class="muted">AI features are optional. They stay off until you add a key.</p>
+  <p class="muted">{AI_COPY.intro}</p>
 
   {#if config}
     <p class="status" class:on={config.configured && config.usable}>
       {#if config.configured && config.usable}
-        AI is on. Key saved, ends in ••••{config.key_last4}.
+        {fill(AI_COPY.statusOn, { last4: config.key_last4 ?? '' })}
       {:else if config.configured}
-        Your saved AI key cannot be read. The secret changed. Enter the key again.
+        {AI_COPY.statusUnreadable}
       {:else}
-        AI is off. No key saved.
+        {AI_COPY.statusOff}
       {/if}
     </p>
   {/if}
-
-  <Field label="Provider">
+  <Field label={AI_COPY.providerLabel}>
     <select bind:value={provider} disabled={working}>
       <option value="anthropic">Anthropic</option>
       <option value="openai_compatible">OpenAI-compatible</option>
     </select>
   </Field>
-
   {#if provider === 'openai_compatible'}
-    <Field
-      label="Base URL"
-      hint="Examples: https://openrouter.ai/api/v1 (OpenRouter), or http://localhost:11434/v1 (a model on this computer)."
-    >
+    <Field label={AI_COPY.baseUrlLabel} hint={AI_COPY.baseUrlHint}>
       <input type="url" bind:value={baseUrl} placeholder="https://openrouter.ai/api/v1" disabled={working} />
     </Field>
   {/if}
-
-  <Field label="Model" hint={provider === 'anthropic' ? 'Example: claude-haiku-5-5' : 'Example: openai/gpt-4o-mini'}>
+  <Field
+    label={AI_COPY.modelLabel}
+    hint={provider === 'anthropic' ? AI_COPY.modelHintAnthropic : AI_COPY.modelHintOther}
+  >
     <input
       type="text"
       bind:value={model}
@@ -143,49 +141,32 @@
       disabled={working}
     />
   </Field>
-
   <Field
-    label="API key"
-    hint={config?.configured && !config.usable
-      ? 'Enter key again. The saved key cannot be read.'
-      : 'Paste it once. It is not shown again.'}
+    label={AI_COPY.keyLabel}
+    hint={config?.configured && !config.usable ? AI_COPY.keyHintUnreadable : AI_COPY.keyHintDefault}
   >
     <input type="password" autocomplete="off" bind:value={apiKey} disabled={working} />
   </Field>
-
   <div class="actions">
-    <Button onclick={() => void save()} disabled={working}>Save</Button>
+    <Button onclick={() => void save()} disabled={working}>{AI_COPY.save}</Button>
     <Button variant="secondary" onclick={() => void test()} disabled={working || !config?.usable}>
-      Test connection
+      {AI_COPY.testConnection}
     </Button>
     <Button variant="ghost" onclick={() => void removeKey()} disabled={working || !config?.configured}>
-      Remove key
+      {AI_COPY.removeKey}
     </Button>
   </div>
-
   {#if message}
     <p class="message" class:error={messageIsError} role="status">{message}</p>
   {/if}
-
   <aside class="privacy">
-    <p class="privacy-title"><strong>Your AI key</strong></p>
-    <p>
-      Test connection sends one short test message to the AI company you picked, and only when you press the button.
-    </p>
-    <p>
-      Chat sends your question, and small pieces of your budget numbers and payee names, to that AI company. It sends
-      them only for the question you asked. Statement import sends payee names. For PDF statements it sends the text
-      of each page.
-    </p>
-    <p>
-      Your key is saved on this computer, in your budget server's database, scrambled (encrypted). Set APP_SECRET
-      to keep the secret apart from your data file. The app never shows your full key again. You can delete it at
-      any time, and the AI features turn off.
-    </p>
-    <p>Without a key, the budget, CSV import, and rules still work. Nothing is sent to an AI company.</p>
+    <p class="privacy-title"><strong>{AI_COPY.privacyTitle}</strong></p>
+    <p>{AI_COPY.privacyTest}</p>
+    <p>{AI_COPY.privacyChat}</p>
+    <p>{AI_COPY.privacyKey}</p>
+    <p>{AI_COPY.privacyNoKey}</p>
   </aside>
 </Card>
-
 <style>
   h2 {
     font-size: var(--font-size-base);

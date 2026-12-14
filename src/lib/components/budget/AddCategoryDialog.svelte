@@ -37,6 +37,7 @@
   let note = $state('');
   let advancedOpen = $state(false);
   let error = $state('');
+  let saving = $state(false);
 
   let lastOpen = false;
   $effect(() => {
@@ -61,6 +62,8 @@
   const monthLabel = $derived(formatMonth(budgetStore.month));
 
   async function save() {
+    // One save at a time: a second click or Enter while the first is still writing is ignored.
+    if (saving) return;
     error = '';
     if (!name.trim()) {
       error = 'Enter a category name.';
@@ -104,13 +107,22 @@
       duration_month: duration === 'this_month_only' ? budgetStore.month : null,
       note
     };
-    if (editCategory) {
-      await categoriesStore.update(editCategory.id, patch);
-    } else {
-      await categoriesStore.add(patch);
-      if (monthly === null && pct === null) {
-        showToast('Category created. It has no budget yet. Set one any time from its row.');
+    saving = true;
+    try {
+      if (editCategory) {
+        await categoriesStore.update(editCategory.id, patch);
+      } else {
+        await categoriesStore.add(patch);
+        if (monthly === null && pct === null) {
+          showToast('Category created. It has no budget yet. Set one any time from its row.');
+        }
       }
+    } catch {
+      // Before this, a failed save left the dialog open with no message. Now the user sees why.
+      error = 'Could not save the category. Try again.';
+      return;
+    } finally {
+      saving = false;
     }
     onclose();
   }
@@ -179,7 +191,7 @@
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <div class="actions">
       <Button variant="secondary" onclick={onclose}>Cancel</Button>
-      <Button type="submit">{editCategory ? 'Save' : 'Save Category'}</Button>
+      <Button type="submit" disabled={saving}>{editCategory ? 'Save' : 'Save Category'}</Button>
     </div>
   </form>
 </Dialog>

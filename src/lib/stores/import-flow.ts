@@ -171,6 +171,23 @@ function isAbort(err: unknown): boolean {
   return err instanceof Error && err.name === 'AbortError';
 }
 
+/**
+ * Push queued changes first (for example an account the user just added), then create the batch.
+ * The server only accepts an account it already has. If the flush fails (offline, or a server
+ * error), go on anyway: the create call shows its own plain message.
+ */
+export async function createBatchAfterFlush<T>(
+  flush: () => Promise<unknown>,
+  create: () => Promise<T>
+): Promise<T> {
+  try {
+    await flush();
+  } catch {
+    // Not fatal here. create() reports the problem.
+  }
+  return create();
+}
+
 export class ImportFlow {
   state: FlowState;
   private listeners = new Set<(s: FlowState) => void>();

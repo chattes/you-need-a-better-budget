@@ -7,6 +7,7 @@ import {
   deleteThread,
   getThread,
   listThreads,
+  localDate,
   sendMessage,
   toChatEvent
 } from '$lib/api/chat-client';
@@ -69,7 +70,7 @@ describe('chat-client: sendMessage', () => {
         { event: 'message_done', data: { message_id: 'm1', input_tokens: 10, output_tokens: 3 } }
       ])
     );
-    const events = await collect(sendMessage('t1', 'hello', { fetcher }));
+    const events = await collect(sendMessage('t1', 'hello', { fetcher, clientDate: '2026-03-31' }));
     expect(events).toEqual([
       { type: 'message_start', messageId: 'm1' },
       { type: 'tool_call', id: 'c1', name: 'spending_by_category' },
@@ -81,7 +82,17 @@ describe('chat-client: sendMessage', () => {
     const [, init] = fetcher.mock.calls[0]!;
     expect(fetcher.mock.calls[0]![0]).toBe('/api/chat/threads/t1/messages');
     expect(init?.method).toBe('POST');
-    expect(JSON.parse(String(init?.body))).toEqual({ content: 'hello' });
+    expect(JSON.parse(String(init?.body))).toEqual({ content: 'hello', client_date: '2026-03-31' });
+  });
+
+  it('sends the local calendar day, not the UTC day, as client_date', async () => {
+    // Built from local parts, so the test holds in any machine time zone.
+    expect(localDate(new Date(2026, 2, 31, 20, 30))).toBe('2026-03-31');
+    expect(localDate(new Date(2026, 0, 5, 0, 5))).toBe('2026-01-05');
+    const fetcher = vi.fn<Fetcher>(async () => sseText([]));
+    await collect(sendMessage('t1', 'hi', { fetcher }));
+    const body = JSON.parse(String(fetcher.mock.calls[0]![1]?.body)) as { client_date: string };
+    expect(body.client_date).toBe(localDate());
   });
 
   it('an error event is passed on with its code and plain message', async () => {

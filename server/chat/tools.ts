@@ -19,7 +19,7 @@ import {
   spentInMonth,
   totalBudgeted
 } from '../../shared/budget.ts';
-import { calculateSavingsProgress } from '../../shared/goals.ts';
+import { calculateDebtPayoffPlan, calculateSavingsProgress } from '../../shared/goals.ts';
 import { formatCents } from '../../shared/money.ts';
 import { snapshot } from '../../shared/net-worth.ts';
 import { budgetTroubleSpots, earnedSpentSaved, spendingBreakdown } from '../../shared/reports.ts';
@@ -50,6 +50,8 @@ export class ToolInputError extends Error {
 export interface ToolContext {
   db: DatabaseSync;
   now: Date;
+  /** The user's local day, YYYY-MM-DD. "Today", "this month" and default dates come from here. */
+  today: string;
 }
 
 export interface ToolSpec {
@@ -140,9 +142,31 @@ function money(cents: number, currency: string) {
   return { cents, display: formatCents(cents, currency, 'en-CA') };
 }
 
-/** Local calendar day, YYYY-MM-DD (same rule as the import caps). */
-export function localDay(now: Date): string {
-  return now.toLocaleDateString('en-CA');
+const CLIENT_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * The user's day for one chat turn. The browser sends its local date as `client_date` (YYYY-MM-DD).
+ * It is used only if it is well formed, is a real date, and is within one day of the server's UTC date.
+ * Otherwise the server's UTC date is used.
+ */
+export function chatToday(clientDate: string | null | undefined, now: Date): string {
+  const utcDay = now.toISOString().slice(0, 10);
+  if (typeof clientDate !== 'string' || !CLIENT_DATE.test(clientDate)) return utcDay;
+  const ms = Date.parse(`${clientDate}T00:00:00Z`);
+  if (Number.isNaN(ms) || new Date(ms).toISOString().slice(0, 10) !== clientDate) return utcDay;
+  const gapDays = Math.abs(ms - Date.parse(`${utcDay}T00:00:00Z`)) / 86_400_000;
+  return gapDays <= 1 ? clientDate : utcDay;
+}
+
+/** UTC midnight of a YYYY-MM-DD day (the shape the goal helpers read). */
+function dayAsDate(day: string): Date {
+  return new Date(`${day}T00:00:00Z`);
+}
+
+/** YYYY-MM plus n months (n ≥ 0). */
+function addMonths(month: string, n: number): string {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(Date.UTC(y!, m! - 1 + n, 1)).toISOString().slice(0, 7);
 }
 
 /** The currency of the first live account, or CAD. Used for display strings and the system prompt. */
@@ -340,13 +364,31 @@ const goalsProgress: ToolSpec = {
   schema: SCHEMAS.goals_progress,
   run: (_input, ctx) => {
     const data = loadData(ctx.db);
-    const month = localDay(ctx.now).slice(0, 7);
+    const today = ctx.today;
+    const month = today.slice(0, 7);
+    // Debt months use the same payoff function and defaults as the Goals page
+    // (highest APR first, no extra payment; the page's extra-payment box is not saved).
+    const debts = data.goals.filter((g) => g.type === 'debt_payoff');
+    const debtPlan = calculateDebtPayoffPlan(debts, 0, 'avalanche');
+    const debtCompletion = addMonths(month, debtPlan.monthsToFreedom);
     const rows = data.goals.map((g) => {
-      const progress = calculateSavingsProgress(g, ctx.now);
+      const progress = calculateSavingsProgress(g, dayAsDate(ctx.today));
+      if (g.type === 'debt_payoff') {
+        return {
+          name: g.name,
+          kind: 'debt',
+          target: money(g.target_amount, data.currency),
+          saved: money(g.saved_so_far, data.currency),
+          percent_done: Math.round(progress.percent),
+          monthly_contribution: money(g.monthly_contribution, data.currency),
+          months_left: debtPlan.monthsToFreedom,
+          completion_month: debtCompletion
+        };
+      }
       const estimate = goalEstimate(g, month);
       return {
         name: g.name,
-        kind: g.type === 'debt_payoff' ? 'debt' : 'savings',
+        kind: 'savings',
         target: money(g.target_amount, data.currency),
         saved: money(g.saved_so_far, data.currency),
         percent_done: Math.round(progress.percent),
@@ -355,7 +397,15 @@ const goalsProgress: ToolSpec = {
         completion_month: estimate.completionMonth
       };
     });
-    return capped(rows, { as_of: localDay(ctx.now) });
+    const debtPayoff =
+      debts.length === 0
+        ? undefined
+        : {
+            note: 'All debts together, highest APR first, no extra payment. Same numbers as the Goals page.',
+            debt_free_in_months: debtPlan.monthsToFreedom,
+            estimated_interest: money(debtPlan.totalInterest, data.currency)
+          };
+    return capped(rows, { as_of: today, ...(debtPayoff ? { debt_payoff: debtPayoff } : {}) });
   }
 };
 
@@ -367,7 +417,7 @@ const netWorth: ToolSpec = {
   run: (input, ctx) => {
     const { months_back } = input as z.infer<typeof SCHEMAS.net_worth>;
     const data = loadData(ctx.db);
-    const today = localDay(ctx.now);
+    const today = ctx.today;
     if (months_back > 0) {
       return {
         as_of: today,
@@ -401,7 +451,7 @@ const canIAfford: ToolSpec = {
   run: (input, ctx) => {
     const { amount_cents, category_name } = input as z.infer<typeof SCHEMAS.can_i_afford>;
     const data = loadData(ctx.db);
-    const month = localDay(ctx.now).slice(0, 7);
+    const month = ctx.today.slice(0, 7);
     const planned = plannedFor(data, month);
     const cats = liveCategories(data);
     const total = totalBudgeted(cats, month, data.monthBudgets, planned);

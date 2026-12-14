@@ -185,8 +185,18 @@ export function totalBudgeted(
   return sum;
 }
 
+function nextMonth(month: string): string {
+  const [y, m] = month.split('-').map(Number);
+  const total = y! * 12 + (m! - 1) + 1;
+  return `${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, '0')}`;
+}
+
 /** Formula 7a: carried balance for a rolls-over category at the start of
- * `month` — walk month by month, carrying max(0, previous available). */
+ * `month` — walk EVERY calendar month, carrying max(0, previous available).
+ * A month with no rows still has its budget (monthly_target / % apply to
+ * all months without a MonthBudget override), so it must be walked too.
+ * The walk starts at the earlier of the category's creation month and its
+ * first transaction / override month. */
 export function carriedBalance(
   category: Category,
   transactions: Transaction[],
@@ -195,11 +205,15 @@ export function carriedBalance(
   plannedForMonth: (m: string) => number
 ): number {
   if (category.rollover_mode !== 'rolls_over') return 0;
-  const months = new Set<string>();
-  for (const t of liveRows(transactions)) months.add(t.date.slice(0, 7));
-  for (const m of monthBudgets) if (!m.deleted_at) months.add(m.month);
-  months.delete(month);
-  const walk = [...months].filter((m) => m < month).sort();
+  const dataMonths: string[] = [];
+  for (const t of liveRows(transactions)) dataMonths.push(t.date.slice(0, 7));
+  for (const m of monthBudgets) if (!m.deleted_at) dataMonths.push(m.month);
+  const created = category.created_at.slice(0, 7);
+  let start = created;
+  for (const m of dataMonths) if (m < start) start = m;
+  if (start >= month) return 0;
+  const walk: string[] = [];
+  for (let m = start; m < month; m = nextMonth(m)) walk.push(m);
   let carry = 0;
   for (const m of walk) {
     const budget = categoryBudget(category, m, monthBudgets, plannedForMonth(m));

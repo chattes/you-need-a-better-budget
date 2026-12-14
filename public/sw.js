@@ -1,12 +1,18 @@
-// Minimal offline shell cache for the static build.
-const CACHE = 'ynbb-v1';
-const ASSETS = ['/', '/index.html', '/manifest.json'];
+// Offline shell cache for the static build.
+// Rules in plain words:
+// - /api/ requests are never touched here. The server always answers them fresh.
+// - Page loads go to the network first. If the network is down, the saved index.html is used.
+// - Only the shell files and /assets/ (files with a hash in the name) are served from the cache first.
+// - Only good answers are saved: status OK, same origin, and not marked "no-store".
+const CACHE = 'ynbb-v2';
+const SHELL = ['/', '/index.html', '/manifest.json'];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(ASSETS)));
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)));
   self.skipWaiting();
 });
 
+// Delete every cache with another name. This removes ynbb-v1, which holds old API answers.
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
@@ -18,19 +24,25 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  if (url.origin !== self.location.origin) return; // never cache API calls
+  if (url.origin !== self.location.origin) return; // other sites: not ours
+  if (url.pathname.startsWith('/api/')) return; // API answers always come from the server
   if (url.pathname === '/config.js') return; // runtime settings: always fetch fresh
+  if (event.request.method !== 'GET') return; // only GET can be cached
+
   if (event.request.mode === 'navigate') {
-    event.respondWith(
-      fetch(event.request).catch(() => caches.match('/index.html'))
-    );
+    // Network first. Offline, show the saved app shell.
+    event.respondWith(fetch(event.request).catch(() => caches.match('/index.html')));
     return;
   }
+
+  // Cache first, only for the shell and the hashed build files.
+  if (!SHELL.includes(url.pathname) && !url.pathname.startsWith('/assets/')) return;
+
   event.respondWith(
     caches.match(event.request).then((cached) => {
       if (cached) return cached;
       return fetch(event.request).then((response) => {
-        if (response.ok) {
+        if (isSaveable(response)) {
           const clone = response.clone();
           caches.open(CACHE).then((cache) => cache.put(event.request, clone));
         }
@@ -39,3 +51,10 @@ self.addEventListener('fetch', (event) => {
     })
   );
 });
+
+// True only for a plain, OK, same-origin answer that does not ask to be kept private.
+function isSaveable(response) {
+  if (!response.ok || response.type !== 'basic') return false;
+  const cacheControl = response.headers.get('Cache-Control') || '';
+  return !/no-store/i.test(cacheControl);
+}

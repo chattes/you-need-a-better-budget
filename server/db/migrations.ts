@@ -188,6 +188,19 @@ CREATE TABLE chat_messages (
 CREATE INDEX chat_messages_thread ON chat_messages(thread_id, created_at);
 `,
   },
+  {
+    version: 6,
+    name: 'phase e: dashboard summary cache',
+    sql: `
+CREATE TABLE summary_cache (
+  cache_key  TEXT PRIMARY KEY,
+  data_hash  TEXT NOT NULL,
+  model      TEXT NOT NULL,
+  text       TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+`,
+  },
 ];
 
 export function currentVersion(db: DatabaseSync): number {

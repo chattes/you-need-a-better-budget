@@ -45,7 +45,7 @@ describe('schema after migrate', () => {
     expect(tables).toContain('schema_migrations');
   });
 
-  it('has llm_config (migration 3), import tables (migration 4) and chat tables (migration 5), not summary_cache yet', () => {
+  it('has llm_config (migration 3), import tables (migration 4) and chat tables (migration 5) and summary_cache (migration 6)', () => {
     const tables = t.db
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
       .all()
@@ -55,14 +55,14 @@ describe('schema after migrate', () => {
     expect(tables).toContain('import_rows');
     expect(tables).toContain('chat_threads');
     expect(tables).toContain('chat_messages');
-    expect(tables).not.toContain('summary_cache');
+    expect(tables).toContain('summary_cache');
   });
 
-  it('records version 5 and is safe to run twice', () => {
-    expect(currentVersion(t.db)).toBe(5);
-    expect(migrate(t.db)).toBe(5);
+  it('records version 6 and is safe to run twice', () => {
+    expect(currentVersion(t.db)).toBe(6);
+    expect(migrate(t.db)).toBe(6);
     const count = t.db.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get();
-    expect(Number(count?.n)).toBe(5);
+    expect(Number(count?.n)).toBe(6);
   });
 
   it('each entity table has exact columns: id (pk), data, updated_at, deleted_at (nullable), rev (migration 2)', () => {

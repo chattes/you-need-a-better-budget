@@ -7,6 +7,8 @@ import type { ChatProvider, ChatRequest, ProviderEvent } from '../llm/providers.
 
 /** Fixed clock for the chat tests: 13 December 2026 at noon, local time. */
 export const CHAT_NOW = new Date(2026, 11, 13, 12, 0, 0);
+/** The user's day for the same clock (YYYY-MM-DD). */
+export const CHAT_TODAY = '2026-12-13';
 export const CHAT_KEY = 'chat-test-key-0000-not-real';
 
 const STAMP = '2026-01-01T00:00:00.000Z';
